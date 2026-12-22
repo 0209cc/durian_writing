@@ -1,0 +1,232 @@
+package com.liulian.writing
+
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = IsolatedWritingApp::class, sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class PaperScreenTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    private fun start() = with(compose) {
+        waitUntil(20000) { onAllNodesWithText("书架").fetchSemanticsNodes().isNotEmpty() }
+        for (label in listOf("知道了", "使用轻量模式")) {
+            if (onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()) onNodeWithText(label).performClick()
+        }
+        runOnIdle { ViewModelProvider(activity)[Notebook::class.java].also { assertSame(activity.application, it.getApplication<android.app.Application>()) } }
+    }
+
+    private fun shot(name: String, sheet: Boolean = false) = with(compose) {
+        waitForIdle()
+        val bitmap = if (!sheet) onRoot().captureToImage().asAndroidBitmap() else runOnIdle {
+            val decor = org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView
+            Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888).also {
+                val canvas = android.graphics.Canvas(it)
+                activity.window.decorView.draw(canvas)
+                decor.draw(canvas)
+            }
+        }
+        val out = File("build/screens").apply { mkdirs() }
+        File(out, "$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+    }
+
+    @Test fun pressChangesContentWithoutPaintingTheBackgroundOrMovingTargets() = with(compose) {
+        start()
+        val tab = onNode(hasText("我的") and hasClickAction()).assertIsNotSelected()
+        val create = onNodeWithContentDescription("新建作品").assertIsEnabled()
+        for (action in listOf(tab, create)) {
+            val bounds = action.fetchSemanticsNode().boundsInRoot
+            val before = action.captureToImage().asAndroidBitmap()
+            action.performTouchInput { down(center) }
+            mainClock.advanceTimeBy(200)
+            val held = action.captureToImage().asAndroidBitmap()
+            assertEquals(bounds, action.fetchSemanticsNode().boundsInRoot)
+            assertFalse("The label or icon should still respond", before.sameAs(held))
+            // A full-height strip inside the horizontal padding, clear of text and icons.
+            val x = before.width / 10
+            for (y in 0 until before.height) assertEquals(before.getPixel(x, y), held.getPixel(x, y))
+            action.performTouchInput { cancel() }
+            mainClock.advanceTimeBy(200)
+            assertTrue(before.sameAs(action.captureToImage().asAndroidBitmap()))
+        }
+        onNode(hasText("书架") and hasClickAction()).assertIsSelected()
+        tab.performTouchInput { click() }.assertIsSelected()
+        onNodeWithContentDescription("下一周").assertIsNotEnabled()
+        Unit
+    }
+
+    @Test fun selectingBottomMenuOnlyRecolorsItsText() = with(compose) {
+        start()
+        val tab = onNode(hasText("我的") and hasClickAction())
+        val before = tab.assertIsNotSelected().captureToImage().asAndroidBitmap()
+        tab.performClick()
+        mainClock.advanceTimeBy(500)
+        val after = tab.assertIsSelected().captureToImage().asAndroidBitmap()
+        assertEquals(before.width, after.width)
+        assertEquals(before.height, after.height)
+        assertFalse(before.sameAs(after))
+        // The icon, surrounding paper and margins stay fixed; only glyphs may change.
+        for (y in 0 until before.height) for (x in 0 until before.width) {
+            if (y < before.height / 2 || x !in before.width / 3..(before.width * 2 / 3)) {
+                assertEquals("Pixel $x,$y", before.getPixel(x, y), after.getPixel(x, y))
+            }
+        }
+    }
+
+    @Test fun editorPaperDoesNotRepaintChatOrShelfAfterBack() = with(compose) {
+        val vm = start()
+        runOnIdle { vm.save(vm.library.copy(theme = 1)) }
+        // Sample the empty left margin, including the shelf landscape but not the tab bar.
+        fun margin(): Bitmap {
+            val screen = onRoot().captureToImage().asAndroidBitmap()
+            return Bitmap.createBitmap(screen, 0, screen.height / 10, screen.width / 80, screen.height * 7 / 10)
+        }
+        val shelf = margin()
+        onNodeWithText("智能体").performClick()
+        val chat = margin()
+        onNodeWithContentDescription("进入写作区").performClick()
+        onNodeWithContentDescription("更多操作").performClick()
+        onNodeWithText("页面背景").performClick()
+        onNodeWithText("湖蓝").performClick().assertIsSelected()
+        onNodeWithText("完成").performScrollTo().performClick()
+        val screen = onRoot().captureToImage().asAndroidBitmap()
+        val strip = onNodeWithContentDescription("AI 写作").fetchSemanticsNode().boundsInRoot
+        val header = onNodeWithContentDescription("返回").fetchSemanticsNode().boundsInRoot
+        for (y in listOf(0, header.center.y.toInt(), strip.center.y.toInt(), screen.height - 1)) {
+            val edge = screen.getPixel(2, y)
+            assertTrue("Paper should reach y=$y", android.graphics.Color.blue(edge) > android.graphics.Color.red(edge))
+        }
+        val editor = margin()
+        val pixel = editor.getPixel(editor.width / 2, editor.height / 2)
+        assertTrue("The editor should show lake blue", android.graphics.Color.blue(pixel) > android.graphics.Color.red(pixel))
+        onNodeWithContentDescription("返回").performClick()
+        onNodeWithContentDescription("进入写作区").assertIsDisplayed()
+        assertTrue("Chat should retain its rice paper", chat.sameAs(margin()))
+        shot("chat-after-paper")
+        onNode(hasText("书架") and hasClickAction()).performClick()
+        onNodeWithContentDescription("新建作品").assertIsDisplayed()
+        assertTrue("Shelf should retain its rice paper and landscape", shelf.sameAs(margin()))
+        shot("shelf-after-paper")
+        runOnIdle { assertEquals(PaperKind.Lake, vm.paper.kind) }
+    }
+
+    @Test fun chooseFromEditorAndRestoreInEditorOnly() = with(compose) {
+        val vm = start()
+        val body = "　　渡口的最后一班船已经开走了。\n\n　　林舟收起伞，沿着石阶往上走。旧书店还亮着灯。\n\n　　“你找到那封信了？”\n\n　　他点点头。从口袋里取出的信封，边角已经被雨水浸透。"
+        val novel = Book(title = "雁过长桥", chapters = listOf(Chapter(title = "第一章　渡口", body = body)))
+        runOnIdle { vm.save(Library(books = listOf(novel, Book(title = "春山来信", cover = 1), Book(title = "青瓷记", cover = 2)), theme = 1)) }
+        shot("shelf-actions")
+        onNodeWithText("智能体").performClick()
+        onNodeWithContentDescription("切换作品").assertTextContains(novel.title)
+        shot("chat")
+        onNodeWithContentDescription("切换作品").performClick()
+        onNodeWithText("春山来信").assertIsDisplayed()
+        shot("book-picker", sheet = true)
+        onNodeWithContentDescription("关闭选书").performClick()
+        onNodeWithContentDescription("进入写作区").performClick()
+        onNodeWithContentDescription("更多操作").performClick()
+        onNodeWithText("页面背景").performClick()
+        for (paper in PaperKind.entries) onNodeWithText(paper.label).assertExists()
+        onNodeWithText("羊皮纸").performClick().assertIsSelected()
+        shot("paper-picker", sheet = true)
+        onNodeWithText("完成").performScrollTo().performClick()
+        onNodeWithContentDescription("章节正文").assertTextContains(body)
+        shot("parchment")
+        runOnIdle {
+            assertEquals(PaperKind.Parchment, PaperStore(activity.application, vm.viewModelScope).kind)
+            vm.save(vm.library.copy(theme = 2))
+        }
+        shot("parchment-night")
+        onNodeWithContentDescription("更多操作").performClick()
+        onNodeWithText("书籍预览").performClick()
+        onNodeWithText("只读预览").assertIsDisplayed()
+        shot("parchment-preview-night", sheet = true)
+        onNodeWithContentDescription("关闭预览").performClick()
+        onNodeWithContentDescription("返回").performClick()
+        onNodeWithText("我的").performClick()
+        onNodeWithContentDescription("设置").performClick()
+        onNodeWithText("开源许可").performScrollTo().assertIsDisplayed()
+        onNodeWithText("墨夜").assertIsDisplayed()
+        runOnIdle { assertEquals(2, vm.library.theme) }
+        onNodeWithText("页面背景", substring = true).assertDoesNotExist()
+        shot("settings-after-paper-night")
+        onNodeWithContentDescription("返回").performClick()
+        onNodeWithText("智能体").performClick()
+        onNodeWithContentDescription("进入写作区").performClick()
+        onNodeWithContentDescription("更多操作").performClick()
+        onNodeWithText("页面背景").performClick()
+        onNode(hasText("羊皮纸") and isSelected()).assertExists()
+        onNodeWithText("水墨宣纸").performClick()
+        onNodeWithContentDescription("关闭面板").performClick()
+        runOnIdle { assertEquals(PaperKind.Xuan, vm.paper.kind); assertEquals(body, vm.book.chapter.body) }
+    }
+
+    @Test fun savedDeskSurvivesLeavingAndReopeningTheEditor() = with(compose) {
+        start()
+        onNodeWithText("智能体").performClick()
+        onNodeWithContentDescription("进入写作区").performClick()
+        onNodeWithContentDescription("更多操作").performClick()
+        onNodeWithText("工作区配置").performClick()
+        onNodeWithText("顶部导航栏").assertIsDisplayed()
+        shot("workspace", sheet = true)
+        onNodeWithContentDescription("顶部导航栏：复制").performClick()
+        onNodeWithContentDescription("移除按钮").performClick()
+        onNodeWithContentDescription("添加到键盘工具栏").performClick()
+        onNodeWithText("左移").performClick()
+        onNodeWithText("保存").performClick()
+        onNodeWithContentDescription("返回").performClick()
+        onNodeWithContentDescription("进入写作区").performClick()
+        onNodeWithContentDescription("复制").assertDoesNotExist()
+        onNodeWithContentDescription("左移").assertIsDisplayed()
+        val saved = DeskStore(activity).read()
+        assertEquals(DeskLayout.default.top - DeskKey.Copy, saved.top)
+        assertEquals(DeskLayout.default.keyboard + DeskKey.Left, saved.keyboard)
+    }
+
+    @Test fun importLocalImageAndRecoverFromInvalidReplacement() = with(compose) {
+        val vm = start()
+        val store = vm.paper
+        val resolver = shadowOf(activity.contentResolver)
+        val photo = Uri.parse("content://test/image")
+        val broken = Uri.parse("content://test/corrupt")
+        resolver.registerInputStream(photo, activity.resources.openRawResource(R.drawable.parchment))
+        resolver.registerInputStream(broken, byteArrayOf(1,2,3).inputStream())
+        runOnIdle { store.importPicture(photo) }
+        waitUntil(20000) { runOnIdle { !store.loading } }
+        runOnIdle {
+            assertEquals(store.error, PaperKind.Custom, store.kind)
+            assertEquals(1600, store.picture!!.height)
+            store.adjust(74)
+            store.importPicture(broken)
+        }
+        waitUntil(20000) { runOnIdle { !store.loading } }
+        val other = runOnIdle {
+            assertTrue(store.error.isNotBlank())
+            PaperStore(activity.application, vm.viewModelScope)
+        }
+        waitUntil(20000) { runOnIdle { !other.loading } }
+        runOnIdle {
+            assertEquals(PaperKind.Custom, other.kind)
+            assertEquals(74, other.strength)
+            assertEquals(1600, other.picture!!.height)
+            other.forgetPicture()
+            assertEquals(PaperKind.Xuan, other.kind)
+            assertFalse(File(activity.application.filesDir, "page-paper.jpg").exists())
+        }
+    }
+}

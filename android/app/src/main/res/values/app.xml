@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">榴莲写作</string>
+    <color name="paper">#F8F4E9</color>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

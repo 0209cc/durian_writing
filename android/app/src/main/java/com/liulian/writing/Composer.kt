@@ -1,0 +1,200 @@
+package com.liulian.writing
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun CardTag(label: String, remove: (() -> Unit)? = null) {
+    val c = MaterialTheme.colorScheme
+    val target = if (remove == null) Modifier.padding(bottom = 4.dp) else Modifier
+        .heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "移除$label", onClick = remove)
+    Box(target, contentAlignment = Alignment.CenterStart) {
+        Row(Modifier.background(c.primary.copy(alpha = .055f), CircleShape)
+            .border(1.dp, c.outline, CircleShape).padding(horizontal = 10.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(InkIcon.Bookmark, null, Modifier.size(13.dp), c.tertiary)
+            Text(label, Modifier.widthIn(max = 158.dp), color = c.onSurface,
+                style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (remove != null) Icon(InkIcon.X, null, Modifier.size(14.dp), c.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, settings: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val book = vm.book
+    val chat = book.chat
+    val focus = LocalFocusManager.current
+    var dictatingFor by rememberSaveable { mutableStateOf<List<String>?>(null) }
+    val speech = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
+        val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (result.resultCode == Activity.RESULT_OK && !text.isNullOrBlank() &&
+            dictatingFor == listOf(vm.book.id, vm.book.chat.id)) {
+            vm.draft(vm.book.chat.draft + text)
+            field.requestFocus()
+        }
+        dictatingFor = null
+    }
+    fun dictate() {
+        dictatingFor = listOf(book.id, chat.id)
+        val request = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, "说出写作指令，识别后可编辑")
+        try { speech.launch(request); return }
+        catch (_: ActivityNotFoundException) { vm.notify("当前设备没有语音识别服务，请用键盘输入") }
+        catch (_: SecurityException) { vm.notify("系统未允许语音输入，请检查语音服务") }
+        dictatingFor = null
+        field.requestFocus()
+    }
+    val route = vm.route
+    // Consent is transient and expires if the destination, conversation or any attachment changes.
+    val cards = vm.boundCards
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var review by remember(book, cards, route) { mutableStateOf<Int?>(null) }
+    fun stillCurrent() = book == vm.book && cards == vm.boundCards && route == vm.route && !vm.importing && !vm.busy
+    fun prepareSend() {
+        if (checking) return
+        checking = true
+        scope.launch {
+            try {
+                val batches = withContext(Dispatchers.Default) {
+                    val plan = book.readingPlan(chat.requestText(cards), route.contextLimit)
+                    if (plan.active) splitArticle(plan.text, plan.chunkSize).size else 0
+                }
+                if (!stillCurrent()) return@launch
+                if (batches > 0 || chat.files.isNotEmpty()) review = batches else vm.send()
+            } catch (e: ContextTooLarge) {
+                vm.notify(e.message.orEmpty())
+            } finally { checking = false }
+        }
+    }
+    val batches = review
+    if (batches != null) InkAlert(
+        onDismissRequest = { review = null }, title = { Text(if (batches > 0) "确认分批阅读" else "确认发送附件") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val host = runCatching { route.url().host }.getOrDefault("模型接口")
+                Text("发送给 $host · ${route.model}", color = c.onSurface)
+                chat.files.forEach { file ->
+                    Column {
+                        Text(file.name, style = MaterialTheme.typography.titleSmall, color = c.onSurface)
+                        Text(file.summary)
+                    }
+                }
+                if (chat.files.any { it.visual && it.canSave }) Text("需支持看图的模型。每轮最多 8 张缩略图或抽样帧，可能遗漏细节并增加费用。")
+                if (batches > 0) Text("首轮阅读 $batches 批，之后还会汇总笔记并回答。长指令、关联章节（未关联时为当前章）或附件文本可能分批发送，多次调用会增加费用。")
+                if (chat.files.isNotEmpty()) Text("本轮会发送文件名和上述可读内容，工具调用可能重复发送。原件仅保存在应用内；作品备份包含附件文本和提取片段。请先核对隐私信息。")
+            }
+        },
+        dismissButton = { TextButton({ review = null }) { Text("取消") } },
+        confirmButton = {
+            TextButton({
+                review = null
+                if (stillCurrent()) vm.send(chat.files)
+                else vm.notify("对话、模型或附件已变化，请重新确认")
+            }) { Text("仅本轮发送") }
+        })
+    val voice = !vm.busy && !chat.hasDraft
+    var multiline by remember(chat.id) { mutableStateOf(false) }
+    val expanded = multiline && chat.draft.isNotEmpty()
+    val m = LocalMist.current
+    val shape = RoundedCornerShape(if (expanded || chat.cardIds.isNotEmpty() || chat.files.isNotEmpty()) 14.dp else 24.dp)
+    Box(Modifier.widthIn(max = 620.dp).fillMaxWidth().padding(horizontal = 3.dp, vertical = 6.dp)
+        .mistPane(shape, floating = true, fill = m.chrome.copy(alpha = .92f))) {
+        Column {
+            if (chat.cardIds.isNotEmpty() || chat.files.isNotEmpty()) {
+                val scroll = rememberScrollState()
+                LaunchedEffect(chat.cardIds, chat.files) { scroll.animateScrollTo(scroll.maxValue) }
+                Row(Modifier.fillMaxWidth().horizontalScroll(scroll).padding(start = 10.dp, end = 10.dp, top = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    chat.files.forEach { file ->
+                        InputChip(selected = true, border = BorderStroke(1.dp, c.outline),
+                            onClick = { if (book.sameChat(vm.book)) vm.detach(file) }, label = {
+                            Text(file.name, Modifier.widthIn(max = 158.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }, leadingIcon = { Icon(InkIcon.FileText, null, Modifier.size(16.dp)) }, trailingIcon = {
+                            Icon(InkIcon.X, "移除附件 ${file.name}", Modifier.size(16.dp))
+                        })
+                    }
+                    vm.boundCards.forEach { card ->
+                        CardTag("${card.kind.label} · ${card.title}") {
+                            if (book.sameChat(vm.book)) vm.unbindCard(card.id)
+                        }
+                    }
+                }
+            }
+        BoxWithConstraints(Modifier.padding(3.dp)) {
+            val compact = maxHeight < 220.dp
+            val opened = expanded && !compact
+            // Keep a single text editor in composition when the keys move to the footer.
+            // Measure the collapsed line independently so wrap/unwrap cannot oscillate.
+            val style = ComposerText.copy(color = c.onSurface)
+            val density = LocalDensity.current
+            val collapsedWidth = with(density) { (maxWidth - 110.dp).roundToPx().coerceAtLeast(1) }
+            val measure = androidx.compose.ui.text.rememberTextMeasurer()
+            LaunchedEffect(chat.draft, style, collapsedWidth, density) {
+                multiline = chat.draft.contains('\n') || measure.measure(chat.draft.take(256), style, maxLines = 1,
+                    constraints = androidx.compose.ui.unit.Constraints(maxWidth = collapsedWidth)).hasVisualOverflow
+            }
+            BasicTextField(chat.draft, { if (book.sameChat(vm.book)) vm.draft(it) }, Modifier.fillMaxWidth().align(Alignment.CenterStart)
+                .padding(horizontal = if (opened) 12.dp else 55.dp).padding(bottom = if (opened) 48.dp else 0.dp)
+                .focusRequester(field).semantics { contentDescription = "写作指令" },
+                textStyle = style, cursorBrush = SolidColor(c.tertiary), maxLines = if (compact) 2 else 5,
+                decorationBox = { inner ->
+                    Box(Modifier.heightIn(min = 48.dp).padding(vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
+                        if (chat.draft.isEmpty()) Text(when {
+                            vm.importing -> "正在读取文件…"
+                            chat.files.isNotEmpty() -> "发送前确认可读范围…"
+                            chat.cardIds.isEmpty() -> "落笔…"
+                            else -> "补充要求（可选）"
+                        }, style = ComposerText, color = m.hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        inner()
+                    }
+                })
+            IconButton({ focus.clearFocus(); tools() }, Modifier.align(Alignment.BottomStart).size(48.dp)) {
+                Icon(InkIcon.Plus, "更多创作工具", Modifier.size(36.dp).padding(6.dp), c.onSurface)
+            }
+            if (opened) Text("${chat.draft.length} 字", Modifier.align(Alignment.BottomStart).padding(start = 60.dp, bottom = 15.dp),
+                style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant, maxLines = 1)
+            IconButton({
+                focus.clearFocus()
+                when {
+                    !book.sameChat(vm.book) -> Unit
+                    vm.busy -> vm.stop()
+                    voice -> dictate()
+                    vm.route.key.isBlank() -> settings()
+                    vm.importing -> vm.notify("文件读取中，请稍候")
+                    else -> prepareSend()
+                }
+            }, Modifier.align(Alignment.BottomEnd).size(48.dp)) {
+                val icon = when { vm.busy -> InkIcon.Square; voice -> InkIcon.Mic; else -> InkIcon.ArrowUp }
+                val action = when { vm.busy -> "停止生成"; voice -> "语音输入"; else -> "发送" }
+                Icon(icon, action, Modifier.size(24.dp), if (voice) c.onSurface else c.tertiary)
+            }
+        }
+        }
+    }
+}

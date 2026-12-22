@@ -1,0 +1,64 @@
+package com.liulian.writing
+
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Exercise the actual APK asset, native QuickJS library and Android JSON implementation, without an API key. */
+class DeviceAgentTest {
+    /** Only run installation in an isolated test variant. Never modify an author's engine or vault. */
+    @Test fun isolatedInstallationAndRestart() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as android.app.Application
+        org.junit.Assume.assumeTrue(app.packageName.endsWith(".testengine"))
+        val harness = Harness(app, this)
+        harness.install()
+        kotlinx.coroutines.withTimeout(160000) {
+            while (harness.progress.isNotBlank()) kotlinx.coroutines.delay(100)
+        }
+        println(harness.logs.joinToString("\n"))
+        assertTrue(harness.logs.toString(), harness.available && harness.active)
+        assertTrue(harness.sessionLogs.toString(), harness.sessionLogs.any { "turn/end completed" in it })
+        val restored = Harness(app, this)
+        restored.restore()
+        assertTrue(restored.active)
+        assertEquals(harness.mode, restored.mode)
+        restored.verify(true)
+        kotlinx.coroutines.withTimeout(60000) {
+            while (restored.progress.isNotBlank()) kotlinx.coroutines.delay(100)
+        }
+        assertTrue(restored.logs.toString(), restored.problem.isEmpty() && restored.active)
+        assertTrue(restored.sessionLogs.any { "tool/call read_chapter" in it })
+        val prefs = Extensions(skills = listOf(SkillDoc("观察", "检查", "找出叙事视角", true)))
+        Vault(app, extensions = true).store(prefs.encode())
+        assertEquals(prefs, readExtensions(app))
+        android.util.Log.i("NovelEngineCheck", harness.logs.joinToString(" | "))
+        Unit
+    }
+
+    @Test fun readChapterAndContinue() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val source = app.assets.open("agent.js").bufferedReader().use { it.readText() }
+        val sample = Book(title = "雨夜", chapters = listOf(Chapter(title = "序", body = "桥头的灯亮了。")))
+        val steps = mutableListOf<String>()
+        var calls = 0
+        val reply = runDsh(source, sample.agentInput(Route(model = "test"), "", "续写"), { steps.add(it) }) { body ->
+            val request = JSONObject(body)
+            assertEquals(8, request.getJSONArray("tools").length())
+            if (++calls == 1) {
+                """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"type":"function","id":"r1","function":{"name":"read_chapter","arguments":"{}"}}]}}]}"""
+            } else {
+                val history = request.getJSONArray("messages")
+                val last = history.getJSONObject(history.length() - 1)
+                assertEquals("tool", last.getString("role"))
+                assertTrue(last.getString("content").contains("桥头的灯亮了。"))
+                """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"有人撑伞走了过来。"}}]}"""
+            }
+        }
+        assertEquals(listOf("查阅第 1 章"), steps)
+        assertEquals(2, calls)
+        assertEquals("有人撑伞走了过来。", reply)
+        assertEquals("桥头的灯亮了。", sample.chapter.body)
+    }
+}

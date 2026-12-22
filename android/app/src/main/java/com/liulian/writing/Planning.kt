@@ -1,0 +1,412 @@
+package com.liulian.writing
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+
+private val sections = listOf("设定", "架构", "蓝图", "人物", "伏笔", "知识库")
+private val guides = listOf(
+    "类型与读者\n写作语言与叙述视角\n计划章数与每章字数\n核心主题与文风",
+    "故事前提\n角色名单与动机\n世界观与规则\n情节大纲与转折",
+    "主角的小目标\n出场人物与场景\n冲突与转折\n章末悬念"
+)
+
+@Composable
+internal fun BookDetail(title: String, book: Book, close: () -> Unit, body: @Composable () -> Unit) {
+    Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+                val offset = if (title in listOf("作品设定", "章节蓝图", "知识库")) maxHeight * .10f else 0.dp
+                Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 16.dp).padding(top = 8.dp + offset)) {
+                    PaperHeader(actions = { MistIcon(InkIcon.X, "关闭$title", click = close) }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(title, style = MaterialTheme.typography.titleLarge, fontFamily = Song, fontWeight = FontWeight.SemiBold)
+                            Text("${book.title} · ${book.chapter.title}", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    body()
+                }
+            }
+        }
+    }
+}
+
+/** Only the catalog provides a shelf. The editor and material library reuse the underlying forms. */
+internal class PlanTools(val header: @Composable () -> Unit, val makeCard: (String, String) -> Unit)
+
+@Composable
+internal fun Outline(book: Book, tab: Int, save: (Book) -> Unit, tools: PlanTools? = null, ask: (String) -> Unit) {
+    val title = sections[tab]
+    val draft = when (tab) { 0 -> book.story.setting; 1 -> book.story.structure; else -> book.chapter.plan }
+    val guide = guides[tab]
+    val c = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        if (tools != null) tools.header()
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(when (tab) { 0 -> "全书设定"; 1 -> "全书大纲"; else -> "第 ${book.current + 1} 章情节" },
+                Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontFamily = Song)
+            Text("${remember(draft) { draft.editorCount() }} 字  自动保存", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+        }
+        PaperField(draft, { save(book.applyPlan(it, "保存$title")) }, Modifier.fillMaxWidth(),
+            label = { Text(if (tab == 2) "本章蓝图" else "作品$title") }, placeholder = { Text(guide) }, minLines = 6, maxLines = 14)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) {
+                if (draft.isBlank()) TextButton(onClick = { save(book.applyPlan(guide.lines().joinToString("：\n\n", postfix = "："), "保存$title")) }) {
+                    Icon(InkIcon.List, null, Modifier.size(18.dp))
+                    Text("填入模板")
+                } else if (tools != null) TextButton(onClick = {
+                    tools.makeCard(if (tab == 1) "全书大纲" else book.chapter.title, draft)
+                }) {
+                    Icon(InkIcon.Copy, null, Modifier.size(18.dp))
+                    Text(if (tab == 1) "另存为大纲卡" else "另存为情节卡")
+                }
+            }
+            InkButton(onClick = {
+                ask(buildString {
+                    append("请为《${book.title}》起草${if (tab == 2) "第 ${book.current + 1} 章" else "全书"}$title，按以下项目分节，只给出可直接采用的完整草案：\n$guide")
+                    if (tab == 1 && draft.isNotBlank()) append("\n已有架构供修订：\n${draft.take(5000)}")
+                    if (tab == 2) append("\n以本章可知信息为限，核对当前人物关系与到期伏笔。")
+                })
+            }) {
+                Icon(InkIcon.Sparkles, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("AI 拟稿")
+            }
+        }
+        if (tab == 2 && draft.isNotBlank()) LineButton(onClick = {
+            ask("请对照本章蓝图、截至本章的人物状态与关系、到期伏笔，逐项指出冲突，给出依据与调整建议。不要补造未提供的线索。")
+        }, modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+            Icon(InkIcon.ListChecks, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("检查蓝图一致性")
+        }
+        val scope = when (tab) {
+            0 -> "全书共用，随写作请求发送。"
+            1 -> "日常写作不自动发送完整大纲。"
+            else -> "蓝图只随本章的写作请求发送。"
+        }
+        Text("${scope}AI 拟稿只预填指令，收到草案后可选「保存$title」采用。",
+            Modifier.padding(horizontal = 8.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+    }
+}
+
+@Composable
+internal fun CastTimeline(book: Book, view: StoryView, save: (Book) -> Unit, tools: PlanTools? = null) {
+    var filter by rememberSaveable { mutableIntStateOf(0) }
+    var edit by remember { mutableStateOf<CastChange?>(null) }
+    val data = book.story
+    val relationships = remember(view) { view.states.filter { it.other.isNotBlank() } }
+    val entries = when (filter) { 1 -> relationships; 2 -> view.history; else -> view.states }
+    fun commit(list: List<CastChange>) { save(book.copy(story = data.copy(cast = list))); edit = null }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            if (tools != null) tools.header()
+            RecordHeading("角色与关系", "记录变化", { edit = CastChange("", book.chapter.id, "") })
+            RecordFilters(listOf("当前状态 ${view.states.size}", "关系 ${relationships.size}", "时间线 ${view.history.size}"), filter) { filter = it }
+            if (entries.isEmpty()) {
+                EmptyRecords(if (filter == 1) InkIcon.UsersRound else InkIcon.UserRound,
+                    if (filter == 1) "暂无关系记录" else "截至第 ${book.current + 1} 章，还没有人物变化",
+                    if (filter == 1) "记录变化时填入关系对象，即可记录两人的关系。" else "点「记录变化」写下人物近况，后续章节会沿用最新状态。")
+            } else Text(if (filter == 2) "截至第 ${book.current + 1} 章，按变化时间倒序排列" else "截至第 ${book.current + 1} 章，人物和关系分别沿用最新记录",
+                Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        items(entries, key = { it.id }) { change ->
+            val chapter = "第 ${view.index(change.chapterId)!! + 1} 章起"
+            RecordEntry(if (change.other.isBlank()) InkIcon.UserRound else InkIcon.UsersRound,
+                change.label, chapter, change.text, edit = { edit = change },
+                copy = if (tools == null) null else { { tools.makeCard(change.label, "$chapter\n${change.text}") } })
+        }
+    }
+    edit?.let { entry ->
+        val exists = entry in data.cast
+        Sheet(if (exists) "编辑变化" else "记录变化", { edit = null }) {
+            var name by remember { mutableStateOf(entry.name) }
+            var other by remember { mutableStateOf(entry.other) }
+            var text by remember { mutableStateOf(entry.text) }
+            val value = entry.copy(name = name.trim(), other = other.trim(), text = text.trim())
+            val conflict = data.cast.any { it.id != entry.id && it.chapterId == entry.chapterId && it.pair == value.pair }
+            Hint("从第 ${view.index(entry.chapterId)!! + 1} 章起生效。修改过去会影响后续章节，直到下一次变化。")
+            Field("人物姓名", name, { name = it })
+            val people = view.states.flatMap { listOf(it.name, it.other) }.filter { it.isNotBlank() }.distinct()
+            if (!exists && people.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                people.forEach { person -> TextButton(onClick = { name = person }) { Text(person) } }
+            }
+            Field("关系对象（留空则记录个人状态）", other, { other = it })
+            Field(if (other.isBlank()) "身份、位置、近况与已知信息" else "两人的关系与变化原因", text, { text = it }, true)
+            val same = name.isNotBlank() && value.name == value.other
+            if (conflict || same) Text(if (same) "请选择另一位人物" else "本章已有该记录，请直接编辑原记录。", color = MaterialTheme.colorScheme.error)
+            SaveActions(exists, !conflict && !same && name.isNotBlank() && text.isNotBlank(), { commit(data.cast - entry) }) {
+                commit((data.cast - entry) + value)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, tools: PlanTools? = null) {
+    var edit by remember { mutableStateOf<ThreadNote?>(null) }
+    var filter by rememberSaveable { mutableIntStateOf(0) }
+    val data = book.story
+    val (dueNotes, remaining) = remember(view) { view.threads.partition(view::due) }
+    val (resolvedNotes, later) = remember(view) { remaining.partition(view::resolved) }
+    val entries = remember(view, filter) {
+        when (filter) { 1 -> dueNotes; 2 -> later; 3 -> resolvedNotes; else -> dueNotes + later + resolvedNotes }
+    }
+    fun commit(list: List<ThreadNote>) { save(book.copy(story = data.copy(threads = list))); edit = null }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            if (tools != null) tools.header()
+            RecordHeading("伏笔追踪", "埋下伏笔", { edit = ThreadNote("", book.chapter.id) })
+            RecordFilters(listOf("全部 ${view.threads.size}", "到期 ${dueNotes.size}", "待回收 ${later.size}", "已回收 ${resolvedNotes.size}"), filter) { filter = it }
+            if (entries.isEmpty()) {
+                EmptyRecords(InkIcon.Bookmark, when (filter) {
+                    1 -> "没有到期或逾期的线索"
+                    2 -> "没有待回收的线索"
+                    3 -> "暂无回收记录"
+                    else -> "截至第 ${book.current + 1} 章，还没有伏笔"
+                }, if (filter == 0) "点「埋下伏笔」记下线索，选定回收章节后，写作助手会在到期时收到提醒。" else "切换到「全部」查看本章可见的伏笔。")
+            } else Text(if (dueNotes.isEmpty()) "截至第 ${book.current + 1} 章，没有到期或逾期的伏笔。"
+                else "截至第 ${book.current + 1} 章，${dueNotes.size} 条到期或逾期的线索会提醒写作助手。",
+                Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        items(entries, key = { it.id }) { note ->
+            val target = view.index(note.dueId)?.let { " · 计划第 ${it + 1} 章回收" }.orEmpty()
+            val caption = "第 ${view.index(note.chapterId)!! + 1} 章埋设$target"
+            val status = view.status(note)
+            val icon = when { view.resolved(note) -> InkIcon.CircleCheck; view.due(note) -> InkIcon.History; else -> InkIcon.Bookmark }
+            RecordEntry(icon, status, caption, note.text, urgent = view.due(note), edit = { edit = note },
+                copy = if (tools == null) null else { {
+                    val title = note.text.lineSequence().first().take(24).dropLastWhile { it.isHighSurrogate() }
+                    tools.makeCard(title, "$caption\n$status\n${note.text}")
+                } })
+        }
+    }
+    edit?.let { entry ->
+        val start = view.index(entry.chapterId)!!
+        var due by remember { mutableStateOf(entry.dueId) }
+        var resolved by remember { mutableStateOf(entry.resolvedId) }
+        var text by remember { mutableStateOf(entry.text) }
+        var choose by remember { mutableStateOf(false) }
+        Sheet("第 ${start + 1} 章埋设", { edit = null }) {
+            Field("线索与回收条件", text, { text = it }, true)
+            LineButton(onClick = { choose = true }) {
+                Text(view.index(due)?.let { "计划第 ${it + 1} 章回收" } ?: "选择到期章节")
+                Icon(InkIcon.ChevronDown, null)
+            }
+            if (due != null) TextButton(onClick = { due = null }) { Text("取消到期提醒") }
+            val done = view.index(resolved)
+            if (done != null && done <= book.current) {
+                TextButton(onClick = { resolved = null }) { Text("撤销第 ${done + 1} 章的回收") }
+            } else if (resolved != book.chapter.id) {
+                LineButton({ resolved = book.chapter.id }) { Text("确认本章已回收") }
+            }
+            if (entry.resolvedId != null && resolved != entry.resolvedId) Hint("保存后会替换原回收记录。")
+            SaveActions(entry in data.threads, text.isNotBlank(), { commit(data.threads - entry) }) {
+                commit((data.threads - entry) + entry.copy(text = text.trim(), dueId = due, resolvedId = resolved))
+            }
+        }
+        if (choose) ChapterPicker(book, "选择到期章节", start, view.index(due) ?: book.current, { choose = false }) {
+            due = book.chapters[it].id; choose = false
+        }
+    }
+}
+
+@Composable
+private fun RecordHeading(title: String, action: String, add: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontFamily = Song)
+        CreateButton(action, add)
+    }
+}
+
+@Composable
+private fun RecordFilters(labels: List<String>, selected: Int, select: (Int) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        labels.forEachIndexed { index, label ->
+            InkChoice(selected == index, { select(index) }, { Text(label) })
+        }
+    }
+}
+
+@Composable
+private fun EmptyRecords(icon: ImageVector, title: String, hint: String) {
+    val c = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon(icon, null, Modifier.size(24.dp), c.primary)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Hint(hint)
+        }
+    }
+}
+
+@Composable
+private fun RecordEntry(icon: ImageVector, title: String, caption: String, text: String, urgent: Boolean = false,
+                        edit: () -> Unit, copy: (() -> Unit)?) {
+    val c = MaterialTheme.colorScheme
+    val tint = if (urgent) c.error else c.primary
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "编辑记录", onClick = edit).padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(icon, null, Modifier.padding(top = 2.dp).size(20.dp), tint)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = if (urgent) tint else c.onSurface,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(caption, color = c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                Text(text.take(240), style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (copy != null) IconButton(onClick = copy) { Icon(InkIcon.Copy, "将${title}另存为卡片", Modifier.size(20.dp), c.primary) }
+    }
+    HorizontalDivider(Modifier.padding(start = 30.dp))
+}
+
+@Composable
+internal fun KnowledgeList(book: Book, view: StoryView, save: (Book) -> Unit) {
+    var edit by remember { mutableStateOf<Knowledge?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val data = book.story
+    val matches = remember(book, query) { book.visibleKnowledge().filter { it.title.contains(query.trim(), true) || it.content.contains(query.trim(), true) } }
+    fun commit(list: List<Knowledge>) { save(book.copy(story = data.copy(knowledge = list))); edit = null }
+    val c = MaterialTheme.colorScheme
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            PaperField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("搜索资料标题或正文", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(InkIcon.Search, "搜索资料", Modifier.size(20.dp)) },
+                trailingIcon = if (query.isEmpty()) null else ({ IconButton({ query = "" }) { Icon(InkIcon.X, "清空搜索", Modifier.size(18.dp)) } }))
+        }
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (query.isBlank()) "本章可见 · ${matches.size} 条" else "找到 ${matches.size} 条资料",
+                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontFamily = Song)
+                CreateButton("新增资料", { edit = Knowledge("", "", book.chapter.id) })
+            }
+        }
+        if (matches.isEmpty()) item {
+            Column(Modifier.fillMaxWidth().padding(top = 44.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(if (query.isBlank()) InkIcon.BookOpen else InkIcon.TextSearch, null, Modifier.size(38.dp), c.onSurfaceVariant)
+                Text(if (query.isBlank()) "本章还没有可查阅的资料" else "没有找到匹配的资料", fontFamily = Song,
+                    style = MaterialTheme.typography.titleMedium)
+                if (query.isBlank()) Hint("点「新增资料」记下地理、风俗或人物小传。")
+                else TextButton({ query = "" }) { Text("查看全部资料") }
+            }
+        }
+        items(matches) { note ->
+            val start = (note.content.indexOf(query.trim(), ignoreCase = true) - 30).coerceAtLeast(0)
+            val excerpt = note.content.substring(start, minOf(start + 180, note.content.length))
+            Entry(note.title, view.index(note.chapterId)?.let { "第 ${it + 1} 章起" } ?: "全书可见", excerpt) { edit = note }
+        }
+    }
+    edit?.let { entry ->
+        val exists = entry in data.knowledge
+        Sheet(if (exists) "编辑资料" else "新增资料", { edit = null }) {
+            var title by remember { mutableStateOf(entry.title) }
+            var content by remember { mutableStateOf(entry.content) }
+            var global by remember { mutableStateOf(entry.chapterId == null) }
+            Field("资料标题", title, { title = it })
+            Field("资料正文", content, { content = it }, true)
+            val from = entry.chapterId ?: book.chapter.id
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (global) "全书可见" else "从第 ${view.index(from)!! + 1} 章起可见", Modifier.weight(1f))
+                TextButton(onClick = { global = !global }) { Text(if (global) "限定章节" else "设为全书") }
+            }
+            SaveActions(exists, title.isNotBlank() && content.isNotBlank(), { commit(data.knowledge - entry) }) {
+                commit((data.knowledge - entry) + entry.copy(title = title.trim(), content = content, chapterId = if (global) null else from))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Entry(title: String, caption: String, text: String, open: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Surface(onClick = open, modifier = Modifier.fillMaxWidth().padding(horizontal = 3.dp),
+        shape = NoteShape, color = LocalMist.current.field,
+        border = androidx.compose.foundation.BorderStroke(1.dp, c.outline.copy(alpha = .24f))) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(InkIcon.Bookmark, null, Modifier.size(17.dp), c.tertiary)
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontFamily = Song,
+                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Icon(InkIcon.ChevronRight, null, Modifier.size(18.dp), c.onSurfaceVariant)
+            }
+            Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(caption, color = c.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun Hint(text: String, lines: Int = Int.MAX_VALUE) {
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+        maxLines = lines, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun Field(label: String, text: String, change: (String) -> Unit, multiline: Boolean = false) {
+    PaperField(text, change, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = !multiline,
+        minLines = if (multiline) 4 else 1, maxLines = if (multiline) 9 else 1)
+}
+
+@Composable
+private fun SaveActions(existing: Boolean, valid: Boolean, delete: () -> Unit, save: () -> Unit) {
+    var confirm by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (existing) TextButton(onClick = { confirm = true }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+        Spacer(Modifier.weight(1f))
+        InkButton(onClick = save, enabled = valid) { Text("保存") }
+    }
+    if (confirm) InkAlert(onDismissRequest = { confirm = false }, title = { Text("删除这条记录？") },
+        text = { Text("删除后无法恢复。") }, confirmButton = { TextButton(onClick = delete) { Text("确认删除") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Sheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    PaperSheet(title, close, content)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChapterPicker(book: Book, title: String, first: Int, active: Int, close: () -> Unit, choose: (Int) -> Unit) {
+    InkSheet(close) {
+        PaperHeader(actions = { IconButton(onClick = close) { Icon(InkIcon.X, "关闭$title") } }) {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+        }
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp), state = rememberLazyListState((active - first).coerceAtLeast(0))) {
+            itemsIndexed(book.chapters.drop(first)) { offset, chapter ->
+                val index = offset + first
+                Row(Modifier.fillMaxWidth().clickable { choose(index) }.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${index + 1}　${chapter.title}", Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (chapter.plan.isNotBlank()) Hint("有蓝图")
+                    if (index == active) Icon(InkIcon.Check, "已选", tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+    }
+}

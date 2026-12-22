@@ -1,0 +1,17 @@
+{
+  "name": "writing-android-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test agent.test.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-agent-loop": "0.3.0-rc.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "quickjs-emscripten": "0.32.0"
+  }
+}
