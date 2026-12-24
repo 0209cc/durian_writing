@@ -11,8 +11,11 @@ function toWire(message) {
     const calls = content.filter(block => block.type === 'tool-call')
     if (calls.length) {
       wire.tool_calls = calls.map(block => ({
-        id: block.id, type: 'function', function: { name: block.name, arguments: block.arguments },
+        id: block.id,
+        type: 'function',
+        function: { name: block.name, arguments: block.arguments },
       }))
+      // 只有请求调用工具的回复才需要把推理内容带回给模型
       const reasoning = content.find(block => block.type === 'reasoning')
       if (reasoning) wire.reasoning_content = reasoning.text
     }
@@ -20,8 +23,11 @@ function toWire(message) {
   return wire
 }
 
-function nonempty(value) { return typeof value === 'string' && value.trim().length > 0 }
+function nonempty(value) {
+  return typeof value === 'string' && value.trim().length > 0
+}
 
+// 把模型的一次完整回复拆成智能体按顺序接收的消息片段
 function* completionChunks(response) {
   if (response?.error) throw Error(response.error.message || '模型请求失败')
   const choice = response?.choices?.[0]
@@ -47,8 +53,15 @@ function* completionChunks(response) {
   const ids = new Set()
   for (const call of calls) {
     const fn = call?.function
-    if (!nonempty(call?.id) || ids.has(call.id) || call.type !== 'function' || !nonempty(fn?.name)
-      || typeof fn.arguments !== 'string' || fn.arguments.length > 4096) throw Error('模型返回的工具调用无效')
+    if (
+      !nonempty(call?.id) ||
+      ids.has(call.id) ||
+      call.type !== 'function' ||
+      !nonempty(fn?.name) ||
+      typeof fn.arguments !== 'string' ||
+      fn.arguments.length > 4096
+    )
+      throw Error('模型返回的工具调用无效')
     ids.add(call.id)
     yield { type: 'tool-call-delta', index: index++, id: call.id, name: fn.name, argumentsDelta: fn.arguments }
   }

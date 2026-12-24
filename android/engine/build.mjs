@@ -9,8 +9,8 @@ const output = resolve(root, '../app/src/main/assets')
 const read = path => readFile(resolve(root, path), 'utf8')
 const version = '0.3.0-rc.3'
 
-// Use the published TS directly. Don't import the Cordis factory, the Node-only
-// session persistence or provider barrels. No edits to ReactLoopAgent or its steps.
+// 直接用已发布的源码并保留原有的智能体循环和执行步骤
+// 跳过框架初始化和桌面端会话存储以及模型服务的统一入口
 const sources = {
   'dsh-agent-loop': ['agent-loop/agent', 'agent-loop/inbox'],
   'dsh-agent': ['agent/model-selection', 'agent/dispatch'],
@@ -22,30 +22,35 @@ const sources = {
   'dsh-brand': ['brand/index'],
   'dsh-error': ['error/index'],
   'dsh-util-values': ['util-values/index'],
-  'dsh-scope': ['scope/store'], 'dsh-system-prompt': [], 'dsh-util-crypto': [],
+  'dsh-scope': ['scope/store'],
+  'dsh-system-prompt': [],
+  'dsh-util-crypto': [],
 }
 const adapters = {
-  'dsh-scope': 'createScope, scopeTarget', 'dsh-system-prompt': 'renderContextSections',
-  'dsh-util-crypto': 'randomUUID', 'dsh-llm': 'LlmError',
+  'dsh-scope': 'createScope, scopeTarget',
+  'dsh-system-prompt': 'renderContextSections',
+  'dsh-util-crypto': 'randomUUID',
+  'dsh-llm': 'LlmError',
 }
 const mobileModules = {
   name: 'quickjs-dsh',
   setup(builder) {
-    // QuickJS prints native constructors differently from V8. This VM has one
-    // realm, so use stricter identity instead of comparing native source text.
+    // 不同引擎把内置构造函数转成文字时写法不同
+    // 这里共用同一个运行环境所以直接比较函数本身
     builder.onLoad({ filter: /dsh-tools[\\/]src[\\/]json-schema\.ts$/ }, async ({ path }) => {
       const ts = await read(path)
       const v8 = 'Function.prototype.toString.call(constructor) === `function ${name}() { [native code] }`'
       assert.equal(ts.split(v8).length, 2)
       return { loader: 'ts', contents: ts.replace(v8, `constructor === (name === 'Array' ? Array : Object)`) }
     })
-    // The two projection definitions use only classic schema constructors.
+    // 两处推算会话状态的代码只用到了经典版的校验规则构造函数
     builder.onResolve({ filter: /^zod$/ }, () => ({ path: 'schemas', namespace: 'zod-lite' }))
     builder.onLoad({ filter: /.*/, namespace: 'zod-lite' }, () => ({
-      contents: `export * as z from './node_modules/zod/v4/classic/schemas.js'`, resolveDir: root,
+      contents: `export * as z from './node_modules/zod/v4/classic/schemas.js'`,
+      resolveDir: root,
     }))
-    // Scope registry classes are only referenced by unused tool composition
-    // helpers. Leave out the Cordis context (store.ts imports it through index).
+    // 只有未用到的工具组合代码才依赖作用域注册表
+    // 跳过这里的入口以免连同框架的上下文一起打包
     builder.onResolve({ filter: /^\.\/index\.ts$/ }, ({ importer }) => {
       if (/dsh-scope[\\/]src[\\/]store\.ts$/.test(importer)) return { path: 'scope-only', namespace: 'unused' }
     })
@@ -68,16 +73,31 @@ const mobileModules = {
   },
 }
 const result = await build({
-  absWorkingDir: root, entryPoints: ['agent.js'], bundle: true, write: false,
-  platform: 'neutral', format: 'iife', target: 'es2020', charset: 'utf8',
-  inject: ['./compat.js'], plugins: [mobileModules], metafile: true,
+  absWorkingDir: root,
+  entryPoints: ['agent.js'],
+  bundle: true,
+  write: false,
+  platform: 'neutral',
+  format: 'iife',
+  target: 'es2020',
+  charset: 'utf8',
+  inject: ['./compat.js'],
+  plugins: [mobileModules],
+  metafile: true,
   banner: { js: `/*! @deepseek-ai/dsh-agent-loop@${version} | Android QuickJS | see agent-notices.txt */` },
-  minifyWhitespace: true, minifySyntax: true, legalComments: 'inline',
+  minifyWhitespace: true,
+  minifySyntax: true,
+  legalComments: 'inline',
 })
 const meta = Object.values(result.metafile.outputs)[0]
 assert.equal(meta.imports.length, 0, 'bundle must be standalone')
 const used = Object.keys(meta.inputs).filter(path => meta.inputs[path].bytesInOutput > 0)
-for (const module of ['agent-loop/src/agent', 'agent-loop/src/assistant-stream', 'llm/src/assembler', 'tools/src/step']) {
+for (const module of [
+  'agent-loop/src/agent',
+  'agent-loop/src/assistant-stream',
+  'llm/src/assembler',
+  'tools/src/step',
+]) {
   assert(used.includes(`node_modules/@deepseek-ai/dsh-${module}.ts`), `missing ${module}`)
 }
 const dependencies = new Set(used.map(file => file.match(/^node_modules\/((?:@[^/]+\/)?[^/]+)\//)?.[1]).filter(Boolean))

@@ -14,5 +14,5 @@ dependencyResolutionManagement {
         maven { url = 'https://maven.aliyun.com/repository/google' }
     }
 }
-rootProject.name = 'Novel'
+rootProject.name = 'durian_writing'
 include ':app'

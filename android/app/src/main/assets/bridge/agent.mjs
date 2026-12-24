@@ -7,15 +7,17 @@ import { openAI } from './openai.mjs'
 
 const userMessage = text => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
 
-// A fresh, append-only session for each Kotlin invocation. The host supplies
-// previous plain chat messages; the current turn's events never leave this run.
+// 安卓端每次调用都新建会话并传入以往的文字消息
+// 本轮事件只往后追加并留在当前会话里
 function memorySession(messages) {
-  const events = [], listeners = new Set()
+  const events = [],
+    listeners = new Set()
   let inbox = inboxProjectionDefinition.init()
   let selection = modelSelectionProjectionDefinition.init()
   let header, context, end
   const session = {
-    id: 'book', surface: { nodes: [], contentGeneration: 0 },
+    id: 'book',
+    surface: { nodes: [], contentGeneration: 0 },
     snapshotEvents: () => events.slice(),
     requestHeader: () => header,
     requestContext: () => context,
@@ -24,7 +26,7 @@ function memorySession(messages) {
     append(type, data, intent) {
       const event = { type, data, seq: events.length + 1, time: Date.now(), ...intent }
       events.push(event)
-      // Forward actual session metadata, never a message, arguments or result body.
+      // 只转发事件概况不带上消息正文和工具的参数或结果
       const detail = type === 'turn/end' ? data.reason?.kind : type === 'tool/call' ? data.name : ''
       globalThis.dshEvent?.(JSON.stringify({ seq: event.seq, type, time: event.time, detail }))
       inbox = inboxProjectionDefinition.apply(inbox, event)
@@ -49,7 +51,7 @@ function memorySession(messages) {
       return () => listeners.delete(listener)
     },
     result() {
-      // ReactLoopAgent contains exceptions at kick(); turn/end is authoritative.
+      // 智能体启动时会捕获异常所以要看本轮结束事件才能判断是否成功
       if (end?.kind === 'max-tokens') throw Error('模型输出达到长度上限，正文不完整')
       if (end?.kind !== 'completed') throw Error(end?.error?.message || '智能体未正常完成')
       const last = messages[messages.length - 1]
@@ -61,10 +63,19 @@ function memorySession(messages) {
 
 function validate(input) {
   const text = value => typeof value === 'string'
-  if (!text(input?.model) || !input.model.trim() || !text(input.system) || !text(input.prompt) || !input.prompt.trim()
-    || !text(input.notes) || !Number.isSafeInteger(input.currentIndex)
-    || !Array.isArray(input.history) || !input.history.every(m => ['user', 'assistant'].includes(m?.role) && text(m.content))
-    || !Array.isArray(input.chapters) || !input.chapters.every(c => text(c?.title) && text(c.body) && text(c.summary))) {
+  if (
+    !text(input?.model) ||
+    !input.model.trim() ||
+    !text(input.system) ||
+    !text(input.prompt) ||
+    !input.prompt.trim() ||
+    !text(input.notes) ||
+    !Number.isSafeInteger(input.currentIndex) ||
+    !Array.isArray(input.history) ||
+    !input.history.every(m => ['user', 'assistant'].includes(m?.role) && text(m.content)) ||
+    !Array.isArray(input.chapters) ||
+    !input.chapters.every(c => text(c?.title) && text(c.body) && text(c.summary))
+  ) {
     throw Error('智能体输入格式错误')
   }
 }
@@ -75,9 +86,14 @@ globalThis.runAgent = async function runAgent(inputJson) {
   const options = { provider: 'openai', model: input.model }
   const messages = input.system ? [createSystemMessage(input.system)] : []
   for (const { role, content } of input.history) {
-    messages.push(role === 'user' ? userMessage(content) : createAssistantMessage({
-      content: [{ type: 'text', text: content }], source: options,
-    }))
+    messages.push(
+      role === 'user'
+        ? userMessage(content)
+        : createAssistantMessage({
+            content: [{ type: 'text', text: content }],
+            source: options,
+          })
+    )
   }
   const { session, projections, on, result } = memorySession(messages)
   const ctx = {
@@ -91,15 +107,18 @@ globalThis.runAgent = async function runAgent(inputJson) {
     systemPrompt: {
       assemble: ({ toolStep }) => ({
         tools: toolStep.declarations.map(({ name, description, parameters }) => ({ name, description, parameters })),
-        contexts: [], systemUpdates: () => [],
+        contexts: [],
+        systemUpdates: () => [],
       }),
       refreshContext: assembly => assembly,
     },
-    tools: bookTools(input), llm: openAI(),
+    tools: bookTools(input),
+    llm: openAI(),
   }
   const agent = new ReactLoopAgent(ctx, session.id, options, session, projections, 0, new AbortController().signal)
   agent.followup(userMessage(input.prompt))
   await agent.whenIdle()
+  // 先确认本轮成功再把文件副本交给安卓端
   const answer = result()
   ctx.tools.publish()
   return answer

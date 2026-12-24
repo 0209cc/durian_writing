@@ -1,4 +1,5 @@
-"""Publish one verified Novel debug build, keeping previous deliveries until validation succeeds."""
+"""检查通过后再替换上次交付的文件"""
+
 import filecmp
 import hashlib
 import os
@@ -11,19 +12,80 @@ import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parent.parent
-APP = ROOT / 'android'
-OUT = ROOT / 'artifacts'
-APK = 'Novel-1.0.0-debug.apk'
-SOURCE = 'Novel-Android-1.0.0-source.zip'
-SHOTS = ('editor', 'editor-plan', 'knowledge', 'setting', 'blueprint', 'agent-tag', 'characters', 'character-form', 'character-list',
-         'shelf-actions', 'workshop', 'workshop-arts', 'chat', 'parchment', 'parchment-night', 'writing-skill',
-         'rich', 'usage', 'model-picker', 'atmosphere', 'atlas', 'study', 'mine', 'custom-names', 'study-cards', 'about')
-EXTRA = '''.gitignore app/.gitignore app/proguard-rules.pro app/build.gradle art/ink.py art/platforms.md build.gradle
+APP = ROOT / "android"
+OUT = ROOT / "artifacts"
+APK = "durian_writing-1.0.0-debug.apk"
+SOURCE = "durian_writing-Android-1.0.0-source.zip"
+SHOTS = (
+    "editor",
+    "editor-plan",
+    "knowledge",
+    "setting",
+    "blueprint",
+    "agent-tag",
+    "characters",
+    "character-form",
+    "character-list",
+    "shelf-actions",
+    "workshop",
+    "workshop-arts",
+    "chat",
+    "parchment",
+    "parchment-night",
+    "writing-skill",
+    "skill-summary",
+    "editor-actions",
+    "rich",
+    "usage",
+    "model-picker",
+    "atmosphere",
+    "atlas",
+    "study",
+    "mine",
+    "custom-names",
+    "study-cards",
+    "about",
+    "book-actions",
+    "model-editor",
+    "model-capabilities",
+    "writing-settings",
+    "workspace",
+    "subagents",
+    "study-empty",
+    "study-online",
+    "source-manager",
+    "source-form",
+    "source-confirm",
+    "source-import",
+    "title-generator",
+    "atlas-draft",
+    "choose-book",
+    "study-ranking",
+    "study-intro",
+    "study-confirm",
+    "study-opening",
+    "story-memory",
+    "timeline",
+    "relationships",
+    "agent-tasks",
+    "agent-list",
+    "agent-child",
+    "typography",
+    "studio-multi",
+    "reading-shelf",
+    "reading-chapter",
+    "rank-download",
+    "manuscript",
+    "manuscript-night",
+    "delete-confirm",
+    "font-import",
+)
+EXTRA = """.editorconfig .gitignore app/.gitignore app/proguard-rules.pro app/build.gradle art/ink.py art/platforms.md build.gradle
 engine/.gitignore engine/README.md engine/agent.js engine/agent.test.mjs engine/book.js engine/build.mjs
 engine/compat.js engine/openai.js engine/package-lock.json engine/package.json engine/platform.js
 gradle.properties gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties gradlew gradlew.bat
 harness/NOTICES.txt harness/README.md harness/build.py harness/package-lock.json harness/package.json harness/smoke.py
-runtime/bridge.mjs runtime/native.py runtime/native.sha256 runtime/prepare.py runtime/test_bridge.py settings.gradle publish.py'''.split()
+runtime/bridge.mjs runtime/native.py runtime/native.sha256 runtime/prepare.py runtime/test_bridge.py settings.gradle publish.py""".split()
 
 
 def check(condition, message):
@@ -33,110 +95,136 @@ def check(condition, message):
 
 def digest(path):
     h = hashlib.sha256()
-    with path.open('rb') as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
 
 
 def inputs(project):
-    return {f.relative_to(project) for f in (project / 'app/src').rglob('*') if f.is_file()}
+    return {f.relative_to(project) for f in (project / "app/src").rglob("*") if f.is_file()}
 
 
 def pack(build, target):
     src = inputs(APP)
-    check(src and src == inputs(build), 'Build mirror file list differs')
-    for rel in src | {Path(s) for s in ('app/build.gradle', 'settings.gradle', 'build.gradle', 'gradle.properties')}:
+    check(src and src == inputs(build), "Build mirror file list differs")
+    for rel in src | {
+        Path(s) for s in ("app/build.gradle", "settings.gradle", "build.gradle", "gradle.properties")
+    }:
         check(filecmp.cmp(APP / rel, build / rel, shallow=False), rel)
-    with ZipFile(target, 'x', ZIP_DEFLATED, compresslevel=5) as z:
-        for name in ('README.md', 'GUIDE.md', 'docs/editor.png', 'docs/study-cards.png', 'docs/workshop.png'):
+    with ZipFile(target, "x", ZIP_DEFLATED, compresslevel=5) as z:
+        for name in ("README.md", "GUIDE.md", "docs/editor.png", "docs/study-cards.png", "docs/workshop.png"):
             z.write(ROOT / name, name)
         for rel in sorted(src | set(map(Path, EXTRA))):
             path = APP / rel
-            check(path.resolve() == path and path.suffix not in ('.jks', '.keystore') and path.name != 'local.properties', path)
+            check(
+                path.resolve() == path
+                and path.suffix not in (".jks", ".keystore")
+                and path.name != "local.properties",
+                path,
+            )
             name = path.relative_to(ROOT).as_posix()
             z.write(path, name)
-            if name == 'android/gradlew':
+            if name == "android/gradlew":
                 z.getinfo(name).create_system = 3
                 z.getinfo(name).external_attr = 0o100755 << 16
     with ZipFile(target) as z:
-        check(z.testzip() is None, 'Source archive CRC failed')
-        print('Source files:', len(z.namelist()))
+        check(z.testzip() is None, "Source archive CRC failed")
+        print("Source files:", len(z.namelist()))
 
 
 def verify(apk, tools):
     def tool(name, *args):
-        suffix = ('.bat' if name == 'apksigner' else '.exe') if os.name == 'nt' else ''
-        # Windows aapt cannot decode non-ASCII absolute paths. Pass a basename in its own directory.
+        suffix = (".bat" if name == "apksigner" else ".exe") if os.name == "nt" else ""
+        # 在文件所在目录运行以免工具认不出中文路径
         *options, path = args
-        return subprocess.check_output([str(tools / (name + suffix)), *options, path.name],
-                                       cwd=str(path.parent)).decode('utf-8', 'replace')
+        return subprocess.check_output(
+            [str(tools / (name + suffix)), *options, path.name], cwd=str(path.parent)
+        ).decode("utf-8", "replace")
+
     def signer(path):
-        result = tool('apksigner', 'verify', '--print-certs', path)
-        certs = re.findall(r'Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})', result)
-        check(len(certs) == 1, 'Expected one signer')
+        result = tool("apksigner", "verify", "--print-certs", path)
+        certs = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})", result)
+        check(len(certs) == 1, "Expected one signer")
         return certs[0]
+
     def version(path):
-        line = tool('aapt', 'dump', 'badging', path).splitlines()[0]
+        line = tool("aapt", "dump", "badging", path).splitlines()[0]
         print(path.name, line)
-        return re.match(r"package: name='com\.liulian\.writing' versionCode='(\d+)' versionName='([^']+)'", line).groups()
+        return re.match(
+            r"package: name='com\.liulian\.writing' versionCode='(\d+)' versionName='([^']+)'", line
+        ).groups()
+
     code, name = version(apk)
-    check(name == '1.0.0', 'Display version must be 1.0.0')
+    check(name == "1.0.0", "Display version must be 1.0.0")
     cert = signer(apk)
-    tool('zipalign', '-c', '-P', '16', '4', apk)
+    tool("zipalign", "-c", "-P", "16", "4", apk)
     previous = OUT / APK
-    if not previous.exists():
-        previous = OUT / 'Novel-2.13.0-debug.apk'
+    for old_name in ("Novel-1.0.0-debug.apk", "Novel-2.13.0-debug.apk"):
+        if previous.exists():
+            break
+        previous = OUT / old_name
     if previous.exists():
-        check(signer(previous) == cert, 'Different signing certificate')
-        check(int(code) >= int(version(previous)[0]), 'Cannot install over previous version')
-    print('Verified signer:', cert)
+        check(signer(previous) == cert, "Different signing certificate")
+        check(int(code) >= int(version(previous)[0]), "Cannot install over previous version")
+    print("Verified signer:", cert)
 
 
 def local(path, parent):
-    check(parent.resolve() == parent and path.parent == parent and path.resolve() == path and not path.is_symlink(), path)
+    check(
+        parent.resolve() == parent
+        and path.parent == parent
+        and path.resolve() == path
+        and not path.is_symlink(),
+        path,
+    )
     return path
 
 
 def retire_old():
-    # Only Novel's versioned exports. Never walk or remove other projects in artifacts.
+    # 只清理本项目之前导出的文件以免误删其他项目
     count = 0
     for path in list(OUT.iterdir()):
         if path.name in (APK, SOURCE):
             continue
-        if re.fullmatch(r'Novel-(?:Android-(?:\d+\.\d+\.\d+-)?source\.zip|\d+\.\d+\.\d+-(?:debug\.apk|[\w-]+\.(?:png|jpg)))', path.name):
+        if re.fullmatch(
+            r"durian_writing-(?:Android-(?:\d+\.\d+\.\d+-)?source\.zip|\d+\.\d+\.\d+-(?:debug\.apk|[\w-]+\.(?:png|jpg)))",
+            path.name,
+        ):
             local(path, OUT).unlink()
             count += 1
-        elif re.fullmatch(r'preview-2\.(11|12|13)\.0', path.name):
+        elif re.fullmatch(r"preview-2\.(11|12|13)\.0", path.name):
             for image in local(path, OUT).iterdir():
-                if image.is_file() and image.suffix == '.png' and image.stem in LEGACY_SHOTS:
+                if image.is_file() and image.suffix == ".png" and image.stem in LEGACY_SHOTS:
                     local(image, path).unlink()
                     count += 1
             if not any(path.iterdir()):
                 local(path, OUT).rmdir()
-    print('Retired previous files:', count)
+    print("Retired previous files:", count)
 
 
-LEGACY_SHOTS = set('''chapters cover-remix cover-remix-local shelf-actions paper-picker publishing-menu publishing-style
-settings-after-paper-night chat parchment catalog-213 mine-213 materials-213 editor-pace editor-plan editor-landscape'''.split())
+LEGACY_SHOTS = set(
+    """chapters cover-remix cover-remix-local shelf-actions paper-picker publishing-menu publishing-style
+settings-after-paper-night chat parchment catalog-213 mine-213 materials-213 editor-pace editor-plan editor-landscape""".split()
+)
 
 
 def publish(build, tools):
     OUT.mkdir(exist_ok=True)
     check(OUT.resolve() == OUT, OUT)
-    compiled = build / 'app/build'
-    apk = compiled / 'outputs/apk/debug/app-debug.apk'
+    compiled = build / "app/build"
+    apk = compiled / "outputs/apk/debug/app-debug.apk"
     verify(apk, tools)
-    preview = local(OUT / 'preview-1.0.0', OUT)
+    preview = local(OUT / "preview-1.0.0", OUT)
     preview.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=str(OUT), prefix='.novel-') as tmp:
+    with tempfile.TemporaryDirectory(dir=str(OUT), prefix=".novel-") as tmp:
         stage = Path(tmp)
         pack(build, stage / SOURCE)
         shutil.copyfile(apk, stage / APK)
-        check(digest(apk) == digest(stage / APK), 'APK copy differs')
-        names = [s + '.png' for s in SHOTS]
+        check(digest(apk) == digest(stage / APK), "APK copy differs")
+        names = [s + ".png" for s in SHOTS]
         for name in names:
-            shutil.copyfile(compiled / 'screens' / name, stage / name)
+            shutil.copyfile(compiled / "screens" / name, stage / name)
         for name in [APK, SOURCE] + names:
             folder = preview if name in names else OUT
             dest = local(folder / name, folder)
@@ -145,7 +233,7 @@ def publish(build, tools):
     retire_old()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     if len(sys.argv) != 3:
-        sys.exit('python android/publish.py <Android project containing build> <SDK build-tools directory>')
+        sys.exit("python android/publish.py <Android project containing build> <SDK build-tools directory>")
     publish(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
