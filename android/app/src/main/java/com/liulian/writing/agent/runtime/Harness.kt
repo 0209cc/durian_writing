@@ -43,18 +43,13 @@ internal suspend fun selectRuntime(
     error("No runtime")
 }
 
-internal fun sessionLine(raw: String): String {
-    val event = JSONObject(raw)
-    val kind = event.getString("type").takeIf { it.matches(Regex("[a-z/-]{1,60}")) } ?: return ""
-    val detail = event.optString("detail").takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) }.orEmpty()
-    return "#${event.getInt("seq")} $kind $detail".trimEnd()
-}
-
 private const val loopDir = "node_modules/@deepseek-ai/dsh-agent-loop/lib"
 private const val checkText = "小舟靠岸"
 
 /** 直接启动内置引擎而不调用命令行或开启本地服务或临时下载 */
 internal class Harness(private val app: Application, private val scope: CoroutineScope) {
+    // 安装包里的脚本在进程内不会变化，只读一次。每轮仍用新的 QuickJS 环境，不复用书稿和对话。
+    private val bundledAgent by lazy { app.assets.open("agent.js").bufferedReader().use { it.readText() } }
     private val prefs = app.getSharedPreferences("harness", 0)
     private val native = File(app.applicationInfo.nativeLibraryDir ?: "", "libnovel_loader.so")
     private val root = File(app.noBackupFilesDir, "harness")
@@ -100,10 +95,15 @@ internal class Harness(private val app: Application, private val scope: Coroutin
     }
 
     @Synchronized
-    private fun session(raw: String) {
-        val line = sessionLine(raw)
-        if (line.isNotEmpty())
-            sessionLogs = (sessionLogs + "${java.time.LocalTime.now().withNano(0)}  $line").takeLast(180)
+    private fun runtimeLog(line: String) {
+        sessionLogs = (sessionLogs + "${java.time.LocalTime.now().withNano(0)}  $line").takeLast(180)
+    }
+
+    private fun quickJsEvent(raw: String) = runtimeLog(quickJsEventLine(raw))
+
+    private fun nodeDiagnostic(line: String) {
+        runtimeLog(line)
+        log(line)
     }
 
     fun setStartup(value: Boolean) {
@@ -121,7 +121,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
     fun verify(start: Boolean) {
         if (!available || progress.isNotEmpty()) return
         progress = "自检 · 读取测试章节"
-        log(if (start) "启动检查 · Node.js 24" else "离线诊断 · 测试章节")
+        log(if (start) "启动检查 · ${mode.title}" else "离线诊断 · 测试章节")
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
@@ -208,7 +208,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                 .getOrDefault(false)
         active = available && autoStart
         log(if (available) "环境完整 · Harness $release" else "本机环境未就绪")
-        log(if (active) "已启用 · 按请求启动进程" else "轻量模式 · QuickJS")
+        log(if (active) "已启用 · ${mode.title}" else "轻量模式 · QuickJS")
         if (!available && prefs.getBoolean("enabled", false)) {
             problem = "本地环境已更新或不完整，请重新安装。"
             show = true
@@ -354,7 +354,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
         }
         val answer =
             if (candidate == RuntimeMode.Embedded)
-                runDsh(File(dir, "agent.js").readText(), input, {}, event = ::session, send = responder)
+                runDsh(File(dir, "agent.js").readText(), input, {}, event = ::quickJsEvent, send = responder)
             else withTimeout(45000) { launchNode(dir, candidate, input, {}, send = responder) }
         check(answer == "OK" && round == 2)
     }
@@ -373,7 +373,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                     input,
                     trace,
                     publish,
-                    ::session,
+                    ::quickJsEvent,
                     mcp,
                     send,
                 )
@@ -401,11 +401,11 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                 }
             }
             runDsh(
-                app.assets.open("agent.js").bufferedReader().use { it.readText() },
+                bundledAgent,
                 input,
                 trace,
                 publish,
-                ::session,
+                ::quickJsEvent,
                 mcp,
                 send,
             )
@@ -446,7 +446,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                 builder.start()
             } catch (e: java.io.IOException) {
                 val errno = Regex("error=[0-9]+").find(e.message.orEmpty())?.value.orEmpty()
-                log("Node exec · ${e.javaClass.simpleName} $errno")
+                nodeDiagnostic("Node exec · ${e.javaClass.simpleName} $errno")
                 throw e
             }
         val killer =
@@ -463,15 +463,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                     process.errorStream.bufferedReader().useLines { lines ->
                         lines.forEach { line ->
                             ensureActive()
-                            // 错误详情只保留运行错误标识和安装包内共享库的路径
-                            val code =
-                                Regex(
-                                        "ERR_[A-Z0-9_]+|EACCES|EPERM|ENOMEM|ENOSPC|lib[\\w+.-]+[.]so(?:[.][0-9]+)?|SIG[A-Z]+|ReferenceError|TypeError|SyntaxError|RangeError|Assertion|FATAL ERROR"
-                                    )
-                                    .findAll(line.take(1024))
-                                    .take(4)
-                                    .joinToString(" ") { it.value }
-                            if (code.isNotBlank()) log("stderr · $code")
+                            if (line.isNotBlank()) nodeDiagnostic(nodeStderrLine(line))
                         }
                     }
                 }
@@ -489,15 +481,22 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                     reader.readLine()
                         ?: run {
                             if (process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS))
-                                log("Node exit=${process.exitValue()}")
+                                nodeDiagnostic("Node exit=${process.exitValue()}")
                             error("DSH ended")
                         }
-                return JSONObject(line)
+                val row = try {
+                    JSONObject(line)
+                } catch (_: org.json.JSONException) {
+                    nodeDiagnostic("Node.js stdout · 无效 JSON")
+                    error("DSH protocol error")
+                }
+                runtimeLog(nodeStdoutLine(row))
+                return row
             }
             val timer =
                 launch(Dispatchers.IO) {
                     delay(25000)
-                    log("Node ready timeout")
+                    nodeDiagnostic("Node ready timeout")
                     process.destroyForcibly()
                 }
             val hello =
@@ -513,7 +512,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                 val row = read()
                 val value = row.getString("value")
                 when (row.getString("type")) {
-                    "event" -> session(value)
+                    "event" -> Unit // read() 已记录事件概要
                     "mcp" -> write(mcp(value))
                     "trace" -> trace(value)
                     "file" -> publish(JSONObject(value).asChatFile())

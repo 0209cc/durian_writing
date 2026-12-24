@@ -211,8 +211,7 @@ private fun BookRecords(
     show: (String) -> Unit,
 ) {
     val chapters = book.chapters
-    val written = remember(chapters) { chapters.count { it.body.isNotBlank() } }
-    val covered = remember(chapters) { chapters.count { it.validMemory() != null && it.body.isNotBlank() } }
+    val (covered, written) = remember(chapters) { book.memoryCoverage() }
     val facts = category.facts
     val entries =
         remember(chapters, category) {
@@ -471,7 +470,7 @@ private fun ChapterRecords(vm: Notebook, book: Book, chapter: Chapter, scan: Sca
         if (report != null) {
             FormRule()
             Text("本章核查报告", style = MaterialTheme.typography.titleMedium, color = c.tertiary)
-            if (stale && scan?.running != true) StaleWarning()
+            if (stale && !scan.running) StaleWarning()
             ReportText(report)
         }
         if (memory != null)

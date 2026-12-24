@@ -114,16 +114,18 @@ internal data class StudyHit(
     val intro: String = "",
 )
 
-internal fun parseStudySource(o: JSONObject): StudySource {
+internal fun parseStudySource(o: JSONObject, saved: Boolean = o.has("searchOnly")): StudySource {
     try {
         fun JSONObject.str(key: String) = (opt(key) as? String).orEmpty().trim()
         fun group(key: String) =
-            o.optJSONObject(key) ?: o.str(key).let { if (it.startsWith('{')) JSONObject(it) else JSONObject() }
+            o.optJSONObject(key) ?: o.str(key).let {
+                if (!it.startsWith('{')) JSONObject()
+                else {
+                    if (it.count { c -> c == '{' || c == '[' } > 512) throw StudyError("书源规则嵌套过深")
+                    JSONObject(it)
+                }
+            }
         val search = group("ruleSearch")
-        val toc = group("ruleToc")
-        val body = group("ruleContent")
-        val info = group("ruleBookInfo")
-        val saved = o.has("searchOnly")
         // 只读取指定的公开字段而不导入浏览记录或登录设置或脚本
         fun JSONObject.field(key: String, vararg legacy: String): String {
             val raw =
@@ -156,25 +158,37 @@ internal fun parseStudySource(o: JSONObject): StudySource {
                 }
         val (origin, query) = if (saved) address to template else staticSearch(template, address.substringBefore('#'))
         if (query.contains("@js:", true) || query.contains("<js>", true)) throw StudyError("不执行书源脚本")
+        // 先单独校验搜索。详情、目录或正文哪怕连 JSON 都读不出来，也不能带走能用的搜索。
+        val list = search.field("bookList", "ruleSearchList")
+        val link = search.field("bookUrl", "ruleSearchNoteUrl", "ruleSearchBookUrl")
+        val name = search.field("name", "ruleSearchName")
+        val rules = SearchFields(origin, list, name, link)
+        fun field(key: String, raw: String) = if (saved) raw else rules.convert(key, raw)
         val basic =
             StudySource(
                 o.str("bookSourceName"),
                 origin,
                 query,
-                search.field("bookList", "ruleSearchList"),
-                search.field("name", "ruleSearchName"),
-                optional(search.field("author", "ruleSearchAuthor")),
-                search.field("bookUrl", "ruleSearchNoteUrl", "ruleSearchBookUrl"),
+                field("bookList", list),
+                field("name", name),
+                optional(field("author", search.field("author", "ruleSearchAuthor"))),
+                field("bookUrl", link),
                 enabled = o.optBoolean("enabled", o.optBoolean("enable", true)),
-                cover = picture(search.field("coverUrl", "ruleSearchCoverUrl")),
+                cover = picture(field("coverUrl", search.field("coverUrl", "ruleSearchCoverUrl"))),
+                searchOnly = true,
+                intro = optional(field("intro", search.field("intro", "ruleSearchIntroduce", "ruleSearchIntro"))),
+            ).checked()
+        // 略过了改写链接的脚本，原链接能复制，但不能假定目录或正文还能照原样打开。
+        if (o.optBoolean("searchOnly", false) || rules.droppedLinkTransform) return basic
+        return try {
+            val toc = group("ruleToc")
+            val body = group("ruleContent")
+            val info = group("ruleBookInfo")
+            val chapter = toc.field("chapterName", "ruleChapterName")
+            val full = basic.copy(
+                searchOnly = false,
                 detailCover = picture(info.field("coverUrl", "ruleCoverUrl")),
-                searchOnly = o.optBoolean("searchOnly", false),
-                intro = optional(search.field("intro", "ruleSearchIntroduce", "ruleSearchIntro")),
                 detailIntro = optional(info.field("intro", "ruleIntroduce", "ruleBookIntroduce")),
-            )
-        val chapter = toc.field("chapterName", "ruleChapterName")
-        val full =
-            basic.copy(
                 toc = toc.field("chapterList", "ruleChapterList"),
                 chapterName = if (!saved && chapter.startsWith("$.")) chapter.substringBefore("##") else chapter,
                 chapterLink = toc.field("chapterUrl", "ruleContentUrl"),
@@ -186,11 +200,11 @@ internal fun parseStudySource(o: JSONObject): StudySource {
                 nextTocUrl = toc.field("nextTocUrl", "ruleChapterUrlNext", "ruleChapterListNext"),
                 nextContentUrl = body.field("nextContentUrl", "ruleContentUrlNext", "ruleBookContentNext"),
             )
-        return try {
-            full.checked()
-        } catch (e: StudyError) {
-            if (saved || full == basic) throw e
-            basic.copy(searchOnly = true).checked()
+            // 旧存档允许直链纯文本；外部书源没提供正文规则时不假定详情页就是正文。
+            if (!saved && full.content.isBlank()) basic else full.checked()
+        } catch (e: Exception) {
+            if (saved) throw e
+            basic
         }
     } catch (_: StackOverflowError) {
         throw StudyError("书源规则嵌套过深")

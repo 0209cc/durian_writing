@@ -6,6 +6,16 @@ import org.json.JSONObject
 private val assignment = Regex("""^@js:\s*(?:var\s+)?url\s*=\s*(?:baseUrl\s*\+\s*)?"([^"\\]+)"\s*;""")
 private val searchOptions = Regex(""",\s*(?=\{[^{])""")
 private val cleanupTargets = setOf("name", "author", "chapterName", "content", "intro")
+private val clearCookie = Regex(
+    """^\{\{\s*(?:url\s*=\s*source\.getKey\(\);\s*cookie\.removeCookie\(url\)|cookie\.removeCookie\(source\.(?:getKey\(\)|key)\))\s*;?\s*\}\}\s*"""
+)
+private val encodeKey = Regex("""\{\{java\.encodeURI\(key(?:,\s*['"](gbk|gb2312|utf-8)['"])?\)\}\}""", RegexOption.IGNORE_CASE)
+
+// 只认这些意思明确的占位符。清 Cookie 不影响后面写死的地址，动态取域名、签名等不能猜。
+private fun fixedSearch(raw: String): String = raw.replaceFirst(clearCookie, "")
+    .removePrefix("{{source.bookSourceUrl}}")
+    .replace("{{encodeURIComponent(key)}}", "{{key}}")
+    .replace("{{page > 1 ? '/' + page : ''}}", "<,/{{page}}>")
 
 // 有些阅读书源先写固定请求，再附上网页交互。只读固定部分，仍由应用检查请求和站点
 internal fun staticSearch(raw: String, origin: String): Pair<String, String> {
@@ -19,7 +29,7 @@ internal fun staticSearch(raw: String, origin: String): Pair<String, String> {
                 raw.substringAfterLast("</js>", "").trim().takeIf { it.startsWith('/') }
                     ?: throw StudyError("搜索地址需要动态生成")
             else -> raw
-        }.replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+        }.let(::fixedSearch).replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
     val split = searchOptions.find(value)
     val path = split?.let { value.take(it.range.first) } ?: value
     var site = origin
@@ -37,13 +47,19 @@ internal fun staticSearch(raw: String, origin: String): Pair<String, String> {
     ) {
         site = "https://${endpoint.host}"
     }
-    if (split == null) return site to path
-    val options = value.substring(split.range.last + 1).trim()
+    val options = split?.let { value.substring(it.range.last + 1).trim() } ?: "{}"
     if (options.count { it == '{' || it == '[' } > 96) throw StudyError("搜索参数嵌套过深")
     val parsed = JSONObject(options)
-    // 不继承外来请求头和浏览器选项
-    for (key in listOf("headers", "header", "webView", "retry", "type", "webViewDelayTime")) parsed.remove(key)
-    return site to "$path,$parsed"
+    // 不继承外来请求头、网页交互和脚本。搜索词仍须出现在保留下来的请求中。
+    for (key in listOf("headers", "header", "webView", "retry", "type", "webViewDelayTime", "js")) parsed.remove(key)
+    if (parsed.optString("charset").isBlank()) parsed.remove("charset")
+    val fixedPath = encodeKey.replace(path) { match ->
+        val encoding = match.groupValues[1].ifBlank { "UTF-8" }
+        if (!parsed.optString("charset", encoding).equals(encoding, true)) throw StudyError("搜索编码不一致")
+        parsed.put("charset", encoding)
+        "{{key}}"
+    }
+    return site to if (parsed.length() == 0) fixedPath else "$fixedPath,$parsed"
 }
 
 internal fun staticField(key: String, raw: String): String {

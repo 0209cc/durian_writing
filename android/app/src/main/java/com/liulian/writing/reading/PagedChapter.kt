@@ -7,10 +7,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -32,7 +32,7 @@ import kotlinx.coroutines.*
 @Composable
 internal fun PagedChapter(
     reader: StudyReader,
-    book: OnlineEntry,
+    book: ReadingVolume,
     chapter: Chapter,
     enabled: Boolean,
     notify: (String) -> Unit,
@@ -50,6 +50,15 @@ internal fun PagedChapter(
                 writingTypeface(),
             )
         }
+    // 屏幕可用高度变化会重新分页，但不应把用户正在选的目录或书源一起关掉。
+    var sources by rememberSaveable { mutableStateOf(false) }
+    var directory by rememberSaveable { mutableStateOf(false) }
+    if (sources) ReadingSourcePicker(reader, book, enabled) { sources = false }
+    if (directory) ReadingDirectory(book, { directory = false }) { index ->
+        directory = false
+        if (index != book.position) reader.turn(book, index)
+    }
+    val pickSource = { sources = true }
     key(metrics, chapter.id) {
         var leaves by remember { mutableStateOf<ReadingLeaves?>(null) }
         var failed by remember { mutableStateOf(false) }
@@ -66,14 +75,14 @@ internal fun PagedChapter(
         val layout = leaves
         val measure: (IntSize) -> Unit = { body = it }
         if (layout == null)
-            ReaderSheet(Modifier.fillMaxSize(), reader, book, enabled, measure) {
+            ReaderSheet(Modifier.fillMaxSize(), reader, book, enabled, measure, pickSource) {
                 Text(
                     if (failed) "排版失败，请返回目录重新打开" else "正在排版…",
                     Modifier.align(Alignment.Center),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        else TurningLeaf(layout, reader, book, enabled, notify, measure)
+        else TurningLeaf(layout, reader, book, enabled, notify, measure, pickSource) { directory = true }
     }
 }
 
@@ -81,9 +90,10 @@ internal fun PagedChapter(
 private fun ReaderSheet(
     modifier: Modifier,
     reader: StudyReader,
-    book: OnlineEntry,
+    book: ReadingVolume,
     enabled: Boolean,
     measure: (IntSize) -> Unit,
+    pickSource: () -> Unit,
     measureHeader: (IntSize) -> Unit = {},
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -99,16 +109,17 @@ private fun ReaderSheet(
             ) {
                 Icon(InkIcon.ChevronLeft, null, Modifier.size(18.dp), tint = secondary)
                 Text(
-                    book.hit.title,
+                    book.title,
                     color = secondary,
                     fontSize = 14.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            TextButton(pickSource, enabled = enabled) { Text("换书源", fontSize = 14.sp) }
             if (enabled && reader.webFace != null) Text("仅供阅读", color = secondary, fontSize = 14.sp)
             else
-                TextButton({ if (enabled) reader.prepare(book, "${pos+1}", "${pos+1}") else reader.exitPage() }) {
+                TextButton({ if (enabled) reader.analyzeChapter(book) else reader.exitPage() }) {
                     Text(if (enabled) "拆解本章" else "取消", color = secondary, fontSize = 14.sp)
                 }
         }
@@ -170,10 +181,12 @@ private fun ReaderFooter(chapter: Int, total: Int, ink: Color) {
 private fun TurningLeaf(
     layout: ReadingLeaves,
     reader: StudyReader,
-    book: OnlineEntry,
+    book: ReadingVolume,
     enabled: Boolean,
     notify: (String) -> Unit,
     measure: (IntSize) -> Unit,
+    pickSource: () -> Unit,
+    openDirectory: () -> Unit,
 ) {
     var page by remember { mutableIntStateOf(layout.pageAt(reader.anchor)) }
     var drag by remember { mutableFloatStateOf(0f) }
@@ -265,21 +278,10 @@ private fun TurningLeaf(
                         if (!settling) drag = (drag + amount / size.width).coerceIn(-1f, 1f)
                     }
             }
-            .pointerInput(enabled) {
-                // 子按钮先处理轻触；横向拖动超过阈值后由整页接管，避免误触返回或拆解。
-                if (enabled)
-                    detectTapGestures { point ->
-                        if (!settling)
-                            when {
-                                point.x < size.width * .33f -> change(-1)
-                                point.x > size.width * .67f -> change(1)
-                                else -> reader.exitPage()
-                            }
-                    }
-            }
-    ReaderSheet(sheet, reader, book, enabled, measure, { top = it.height }) {
+    ReaderSheet(sheet, reader, book, enabled, measure, pickSource, { top = it.height }) {
         Canvas(
-            Modifier.fillMaxSize().semantics {
+            // 轻点正文只开浮层；整页横滑一旦接管手势，点击就会自动取消。
+            Modifier.fillMaxSize().clickable(enabled && !settling, onClickLabel = "打开书籍目录", onClick = openDirectory).semantics {
                 this[SemanticsProperties.Text] = labels
                 stateDescription = "本章第 ${page+1} 页，共 ${layout.pages.size} 页"
                 customActions =
@@ -293,10 +295,6 @@ private fun TurningLeaf(
                             true
                         },
                     )
-                onClick("返回目录") {
-                    reader.exitPage()
-                    true
-                }
             }
         ) {
             drawPage(page)

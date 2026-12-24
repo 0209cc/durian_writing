@@ -17,8 +17,10 @@ private val unsafeField =
         "(?i)(?:cookie|set-cookie|authorization|proxy-authorization|token|access_token|api[-_]?key|password|headers?)"
     )
 private val script = Regex("""(?i)@js\s*:|<\s*/?js\b|javascript\s*:""")
+// 有些接口从第 0 页开始，或者按每页条数传起点。只算固定的整数偏移，不解析表达式。
+private val pageOffset = Regex("""\{\{(?:page([+-])1|\(page-1\)\*([1-9]\d{0,3}))\}\}""")
 internal val StudySource.hasSearchPage
-    get() = "{{page}}" in search || pageChoice.containsMatchIn(search)
+    get() = "{{page}}" in search || pageChoice.containsMatchIn(search) || pageOffset.containsMatchIn(search)
 
 private fun invalidSearch(): Nothing = throw StudyError("仅支持静态 GET、表单或 JSON POST 搜索")
 
@@ -95,11 +97,18 @@ internal fun StudySource.request(term: String, page: Int = 1): Request {
     val query = term.trim()
     if (query.length !in 1..80) throw StudyError("请输入书名或作者")
     if (page < 1 || search.length > 2048) invalidSearch()
-    checkTemplate(search)
+    val paged = pageOffset.replace(search) { match ->
+        when (match.groupValues[1]) {
+            "+" -> page + 1L
+            "-" -> page - 1L
+            else -> (page - 1L) * match.groupValues[2].toInt()
+        }.toString()
+    }
+    checkTemplate(paged)
     // 先按首页或后续页选定对应写法再解析末尾的选项
     val rule =
         pageChoice
-            .replace(search) { match ->
+            .replace(paged) { match ->
                 val choices = match.groupValues[1].split(',')
                 choices[minOf(page, choices.size) - 1].trim()
             }

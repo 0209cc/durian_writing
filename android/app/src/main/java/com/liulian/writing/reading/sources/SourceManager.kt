@@ -56,7 +56,7 @@ internal class SourceCatalog {
         } catch (_: Exception) {
             warning = "书源读取失败，请重新导入"
         }
-        val selected = db.getString("selected", null)
+        val selected = db.all["selected"] as? String
         current = sources.find { it.enabled && it.url == selected } ?: sources.firstOrNull { it.enabled }
         loaded = true
     }

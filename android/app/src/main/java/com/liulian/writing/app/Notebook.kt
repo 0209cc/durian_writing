@@ -519,9 +519,11 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                         )
                                     )
                             }
-                        if (prompt.authorRequest().usesWholeBook()) memories.awaitAll(snapshot)
-                        else memories.awaitVisible(snapshot)
-                        val manuscript = snapshot.withLatestMemories(library)
+                        // 续写只发送刚才核对过的记忆，不能在确认后再加入新提取的后文或额外批次。
+                        val manuscript = if (prompt.authorRequest().usesWholeBook()) snapshot else {
+                            memories.awaitVisible(snapshot)
+                            snapshot.withLatestMemories(library)
+                        }
                         val (input, archive) =
                             withContext(Dispatchers.IO) {
                                 val plan = manuscript.readingPlan(prompt, model.contextLimit)

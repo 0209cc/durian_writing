@@ -44,6 +44,7 @@ internal data class RadarDay(
                                 b.coverUrl,
                                 b.chapterCount,
                                 b.updated,
+                                b.entry.rankCover,
                             )
                         )
                     }
@@ -63,7 +64,8 @@ internal data class RadarDay(
                     val row = data.getJSONArray(i)
                     val headings = row.getJSONArray(7)
                     RankedBook(
-                        RankLink(row.getInt(0), row.getString(1), row.getString(2)),
+                        // 旧快照只有详情封面，没有榜单里的签名图。
+                        RankLink(row.getInt(0), row.getString(1), row.getString(2), row.optString(12, "")),
                         row.getString(3),
                         row.getString(4),
                         row.getString(5),
@@ -134,22 +136,31 @@ internal suspend fun refreshRadar(context: Context) {
             context.cacheRadarImages(day)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: StudyError) {
+            // 官网正在限流或拒绝访问，这轮其他分类也不再请求。
+            if (e.message == "书源访问频繁，请稍后继续" || e.message?.startsWith("书源返回 HTTP 4") == true) return
         } catch (_: Exception) {
             /* 单个榜单更新失败不影响其他榜单 */
         }
     }
 }
 
+private val countLabel = Regex(
+    """(?:在读|字数)?\s*:?\s*((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)\s*([万亿]?)\s*(?:字|人?在读|人)?"""
+)
+
 internal fun String.readingCount(): Long? {
     val normalized = java.text.Normalizer.normalize(this, java.text.Normalizer.Form.NFKC)
-    val match = Regex("""([0-9]+(?:\.[0-9]+)?)\s*([万亿]?)""").find(normalized.replace(",", "")) ?: return null
-    val multiplier =
-        when (match.groupValues[2]) {
-            "万" -> 10000
-            "亿" -> 100000000
-            else -> 1
-        }
-    return (match.groupValues[1].toDouble() * multiplier).toLong().takeIf { it in 0..10_000_000_000L }
+    // 同一套筛选也读旧快照里的“50.1 万”。只认完整的人数或字数，别把日期、百分比当人数。
+    val match = countLabel.matchEntire(normalized.trim()) ?: return null
+    val digits = when (match.groupValues[2]) {
+        "万" -> 4
+        "亿" -> 8
+        else -> 0
+    }
+    val value = match.groupValues[1].replace(",", "").toBigDecimal().movePointRight(digits)
+    if (value.stripTrailingZeros().scale() > 0 || value > 10_000_000_000L.toBigDecimal()) return null
+    return value.toLong()
 }
 
 internal fun RadarDay.changes(previous: RadarDay?): Map<String, String> {

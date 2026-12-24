@@ -256,6 +256,41 @@ internal class OnlineStore(private val root: File, private val fetch: StudyFetch
             }
         }
 
+    suspend fun switchSource(current: ReadingVolume, author: String, target: StudyHit, anchor: Int): SourcePage =
+        withContext(Dispatchers.IO) {
+            if (!current.accepts(target, author)) throw StudyError("请核对书名、作者和书源后重试")
+            val dir = folder(target)
+            // 先在临时书架试读。新书源打不开时，不留下空书，也不碰原来的目录和进度。
+            Files.createDirectories(root.toPath())
+            val existing = dir.lock().withLock { dir.manifest.isFile }
+            val staging = if (existing) null else Files.createTempDirectory(root.toPath(), "switch-").toFile()
+            try {
+                val store = if (staging == null) this@OnlineStore else OnlineStore(staging, fetch)
+                val saved = store.add(target)
+                // 以前保存过同一链接时还要核对缓存，不能把另一套规则读到的正文当成新版本。
+                if (!current.accepts(saved.hit, author) || saved.hit.source != target.source || saved.hit.directory != target.directory)
+                    throw StudyError("此链接的缓存与所选版本不一致，请换一个书源")
+                val book = store.open(saved)
+                val index = current.matchChapter(book.titles)
+                val chapter = store.read(book, index)
+                if (chapter.body.isBlank()) throw StudyError("新书源的这一章没有正文，请换一个书源")
+                val face = store.webFace(book, chapter)
+                ensureActive()
+                val marked = store.progress(book, index, anchor.coerceAtLeast(0))
+                if (staging != null) {
+                    dir.lock().withLock {
+                        ensureActive()
+                        if (dir.manifest.exists()) throw StudyError("书架已更新，请重新选择书源")
+                        Files.move(store.folder(target).toPath(), dir.toPath(), ATOMIC_MOVE)
+                        dir.guard.revision++
+                    }
+                }
+                SourcePage(marked, chapter, face)
+            } finally {
+                staging?.deleteRecursively()
+            }
+        }
+
     suspend fun saveAnchor(entry: OnlineEntry, offset: Int) =
         withContext(Dispatchers.IO) {
             val dir = folder(entry.hit)

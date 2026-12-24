@@ -5,6 +5,9 @@ import org.json.JSONObject
 
 private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
 
+private fun JSONObject.memoInkIndex() =
+    optInt("memoInk", DEFAULT_MEMO_INK).takeIf { it in characterInks.indices } ?: DEFAULT_MEMO_INK
+
 fun Chapter.json() =
     JSONObject()
         .put("id", id)
@@ -13,6 +16,8 @@ fun Chapter.json() =
         .put("summary", summary)
         .put("plan", plan)
         .put("memo", memo)
+        .put("memoTitle", memoTitle)
+        .apply { if (memoInk != DEFAULT_MEMO_INK) put("memoInk", memoInk) }
         .put("memory", memory?.json())
         .put("revision", revision.json())
         .put("finalized", finalized)
@@ -30,6 +35,10 @@ fun Book.json(local: Boolean = false) =
         .put("coverImage", coverImage)
         .put("cards", cards.jsonRows { it.json() })
         .put("autoMemory", autoMemory)
+        .put("memos", memos.jsonRows { note ->
+            JSONObject().put("id", note.id).put("title", note.title).put("text", note.text)
+                .apply { if (note.ink != DEFAULT_MEMO_INK) put("memoInk", note.ink) }
+        })
         .put("images", images.jsonRows { JSONObject().put("name", it.name).put("image", it.image).put("id", it.id) })
         .put(
             "removed",
@@ -112,6 +121,8 @@ fun parseBook(o: JSONObject, fresh: Boolean = false): Book {
             row.optLong("modified"),
             row.optString("memo"),
             row.optJSONObject("memory").storedMemory(),
+            row.optString("memoTitle"),
+            row.memoInkIndex(),
         )
     }
     val chapters = o.getJSONArray("chapters").objects().map(::chapter).ifEmpty { listOf(Chapter(title = "第一章")) }
@@ -186,6 +197,9 @@ fun parseBook(o: JSONObject, fresh: Boolean = false): Book {
         cards.map { it.copy(id = cardMap.getValue(it.id)) },
         autoMemory = o.optBoolean("autoMemory", true),
         shelfWorkspace = !fresh && o.optBoolean("shelfWorkspace"),
+        memos = o.optJSONArray("memos")?.objects().orEmpty().map {
+            LooseMemo(id(it), it.optString("title"), it.optString("text"), it.memoInkIndex())
+        }.also { notes -> require(notes.map { it.id }.distinct().size == notes.size) { "便签编号重复" } },
     )
 }
 

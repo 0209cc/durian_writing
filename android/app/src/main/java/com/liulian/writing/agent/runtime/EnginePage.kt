@@ -83,7 +83,7 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
             val lines = if (diagnostic) h.logs else h.sessionLogs
             val logText = lines.joinToString("\n")
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                InkChoice(!diagnostic, { diagnostic = false }, { Text("DSH 原生日志") })
+                InkChoice(!diagnostic, { diagnostic = false }, { Text("DSH 日志") })
                 InkChoice(diagnostic, { diagnostic = true }, { Text("安装诊断") })
             }
             Surface(
@@ -113,7 +113,7 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
                     val scroll = rememberScrollState()
                     LaunchedEffect(logText) { scroll.scrollTo(scroll.maxValue) }
                     Text(
-                        logText.ifEmpty { "尚无事件，运行离线诊断或发送一条消息后查看。" },
+                        logText.ifEmpty { "暂无日志。运行离线诊断或发送消息后查看。" },
                         Modifier.fillMaxWidth().heightIn(max = 184.dp).verticalScroll(scroll).padding(bottom = 8.dp),
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = CodeFont,

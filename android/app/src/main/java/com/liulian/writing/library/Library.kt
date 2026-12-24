@@ -15,6 +15,8 @@ data class Chapter(
     val modified: Long = 0L,
     val memo: String = "",
     val memory: ChapterMemory? = null,
+    val memoTitle: String = "",
+    val memoInk: Int = DEFAULT_MEMO_INK,
 ) {
     internal val checkedMemory by lazy { memory?.takeIf { it.source == body.memoryStamp() } }
 }
@@ -88,6 +90,7 @@ data class Book(
     val cards: List<WritingCard> = emptyList(),
     val autoMemory: Boolean = true,
     val shelfWorkspace: Boolean = false,
+    val memos: List<LooseMemo> = emptyList(),
 ) {
     val chapter
         get() = chapters[current]

@@ -41,9 +41,37 @@ internal class StudyReader(private val session: StudySession) {
         private set
 
     private var marking: Job? = null
+    var localVolume by mutableStateOf<ReadingVolume?>(null)
+        private set
+    private var localReturn: Book? = null
+    private var localSelection = "" to ""
+    private val localMarks = mutableMapOf<String, Pair<Int, Int>>()
 
-    fun markPage(book: OnlineEntry, offset: Int) {
+    // 阅读进度和写作光标是两回事。只在本次拆书会话里记住本地书读到哪里。
+    fun readLocal(book: Book) {
+        if (session.task != null || book.chapters.isEmpty() || session.target !== book || entry != null) return
+        val mark = localMarks[book.id]
+        val index = (mark?.first ?: book.current).coerceIn(book.chapters.indices)
+        showLocal(book, index, mark?.second ?: 0)
+    }
+
+    private fun showLocal(book: Book, index: Int, offset: Int) {
+        localVolume = ReadingVolume(book, index)
+        localMarks[book.id] = index to offset
         anchor = offset
+        webFace = null
+        chapter = book.chapters[index]
+        session.error = ""
+    }
+
+    fun markPage(volume: ReadingVolume, offset: Int) {
+        if (session.task != null || !isCurrent(volume)) return
+        anchor = offset
+        val book = volume.online
+        if (book == null) {
+            localMarks[checkNotNull(volume.local).id] = volume.position to offset
+            return
+        }
         val previous = marking
         marking =
             session.viewModelScope.launch {
@@ -101,8 +129,72 @@ internal class StudyReader(private val session: StudySession) {
     }
 
     fun leave() {
-        if (chapter != null) chapter = null else entry = null
+        if (chapter != null) {
+            chapter = null
+            localVolume = null
+            webFace = null
+        } else {
+            entry = null
+            // 从未加入书架的本地文件换到在线版后，返回时仍能找到刚才的文件和选段。
+            localReturn?.let {
+                session.select(it)
+                session.from = localSelection.first
+                session.to = localSelection.second
+                localReturn = null
+            }
+        }
     }
+
+    private fun isCurrent(volume: ReadingVolume) =
+        chapter != null && (if (volume.local != null) localVolume === volume else entry === volume.online)
+
+    fun analyzeChapter(volume: ReadingVolume) {
+        if (session.task != null || !isCurrent(volume)) return
+        val number = (volume.position + 1).toString()
+        if (volume.online != null) prepare(volume.online, number, number)
+        else {
+            session.from = number
+            session.to = number
+            exitPage()
+        }
+    }
+
+    fun turn(volume: ReadingVolume, index: Int, last: Boolean = false) {
+        if (session.task != null || !isCurrent(volume) || index !in volume.titles.indices) return
+        if (volume.online != null) turn(volume.online, index, last)
+        else showLocal(checkNotNull(volume.local), index, if (last) Int.MAX_VALUE else 0)
+    }
+
+    fun availableSources(volume: ReadingVolume) = session.catalog.sources.searchableSources().filter {
+        !it.searchOnly && it.readerSite != volume.online?.hit?.source?.readerSite
+    }
+
+    fun alternatives(volume: ReadingVolume, author: String): List<StudyHit> {
+        val sources = availableSources(volume).toSet()
+        val known = books.map { it.hit } + session.results.flatMap { session.searchPages?.versions(it) ?: listOf(it) }
+        return known.filter { (it.fromRank || it.source in sources) && volume.accepts(it, author) }.distinctBy { it.storageKey }
+    }
+
+    fun switchSource(volume: ReadingVolume, author: String, target: StudyHit) =
+        session.work("正在核对新书源的目录和正文") {
+            if (!isCurrent(volume) || (!target.fromRank && target.source !in availableSources(volume)))
+                throw StudyError("书源或章节已变更，请重新选择")
+            marking?.join()
+            val page = store.switchSource(volume, author, target, anchor)
+            currentCoroutineContext().ensureActive()
+            if (!isCurrent(volume)) return@work
+            if (volume.local != null) {
+                localReturn = volume.local
+                localSelection = session.from to session.to
+                session.select(null)
+                localVolume = null
+            }
+            update(page.entry)
+            entry = page.entry
+            anchor = page.entry.anchor
+            webFace = page.face
+            chapter = page.chapter
+        }
 
     fun add(hit: StudyHit) =
         session.work("加入在线书架") {
@@ -280,12 +372,7 @@ internal fun LazyListScope.readingShelf(reader: StudyReader, enabled: Boolean) {
 
 @Composable
 internal fun ReadingDesk(reader: StudyReader, book: OnlineEntry, enabled: Boolean, notify: (String) -> Unit) {
-    val chapter = reader.chapter
     val pos = book.position
-    if (chapter != null) {
-        key(book.hit.url, pos) { PagedChapter(reader, book, chapter, enabled, notify) }
-        return
-    }
     val context = LocalContext.current.applicationContext
     val writer =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->

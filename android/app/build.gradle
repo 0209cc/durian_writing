@@ -10,7 +10,7 @@ android {
         applicationId = 'com.liulian.writing'
         minSdk = 26
         targetSdk = 36
-        versionCode = 37
+        versionCode = 40
         versionName = '1.0.0'
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
     }

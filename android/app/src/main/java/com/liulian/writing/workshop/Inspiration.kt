@@ -13,6 +13,12 @@ internal enum class InspirationKind(val label: String) {
 
 internal data class Inspiration(val title: String, val detail: String, val gender: String = "未设定")
 
+internal fun Inspiration.customized(kind: InspirationKind, first: String, last: String): Inspiration =
+    if (kind == InspirationKind.Hook) {
+        val setup = listOf(first, last).filter { it.isNotBlank() }.joinToString(" · ")
+        if (setup.isBlank()) this else copy(detail = "$setup｜$detail")
+    } else copy(title = first + title + last)
+
 private const val batchSize = 6
 
 private typealias Idea = (Random) -> Inspiration
@@ -47,23 +53,50 @@ internal fun validSurname(text: String, length: Int): Boolean {
         surname.codePoints().allMatch { Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN }
 }
 
+internal enum class NameStyle(val label: String, val gender: String = "不限") {
+    AncientMan("古风男名", "男"),
+    AncientWoman("古风女名", "女"),
+    Modern("现代姓名"),
+    Compound("古风复姓");
+
+    val defaultLength get() = if (this == Compound) 4 else 3
+
+    fun accepts(surname: String, length: Int): Boolean {
+        val fixed = surname.trim()
+        return validSurname(fixed, length) &&
+            (this != Compound || (length >= 3 && (fixed.isEmpty() || fixed.codePointCount(0, fixed.length) == 2)))
+    }
+}
+
 internal fun customNames(
     gender: String,
     totalLength: Int,
     surname: String,
     random: Random = Random.Default,
+    style: NameStyle = NameStyle.AncientMan,
 ): List<Inspiration> {
-    require(validSurname(surname, totalLength))
-    val fixed = surname.trim()
-    val length = totalLength - fixed.codePointCount(0, fixed.length).coerceAtLeast(1)
-    val pools =
-        when (gender) {
-            "男" -> listOf(oldMen)
-            "女" -> listOf(oldWomen)
-            else -> listOf(oldMen, oldWomen)
-        }
+    require(style.accepts(surname, totalLength))
+    return style.drawNames(gender, random, totalLength, surname.trim())
+}
+
+// 预设与自定义共用字库和人物小传；指定姓氏时，按实际汉字数计算余下的名字长度。
+private fun NameStyle.drawNames(
+    gender: String,
+    random: Random,
+    totalLength: Int? = null,
+    fixed: String = "",
+): List<Inspiration> {
+    val surnames = when (this) {
+        NameStyle.Modern -> newSurnames
+        NameStyle.Compound -> compoundSurnames
+        else -> oldSurnames
+    }
+    val sample = fixed.ifEmpty { surnames.first() }
+    val length = totalLength?.minus(sample.codePointCount(0, sample.length))
+    val both = if (this == NameStyle.Modern) listOf(newMen, newWomen) else listOf(oldMen, oldWomen)
+    val pools = both.filter { it.gender == gender }.ifEmpty { both }
     val names = pools.flatMap { it.draw(batchSize / pools.size, random, length) }.shuffled(random)
-    return oldSurnames.shuffled(random).zip(names) { fallback, person ->
+    return surnames.shuffled(random).zip(names) { fallback, person ->
         person.copy(title = fixed.ifEmpty { fallback } + person.title)
     }
 }
@@ -314,19 +347,9 @@ private val newWomen =
         ),
     )
 
-private fun nameStyle(label: String, surnames: List<String>, vararg pools: NamePool) =
-    Style(label) { random ->
-        val people = pools.flatMap { it.draw(batchSize / pools.size, random) }.shuffled(random)
-        surnames.shuffled(random).zip(people) { surname, person -> person.copy(title = surname + person.title) }
-    }
-
-private val names =
-    listOf(
-        nameStyle("古风男名", oldSurnames, oldMen),
-        nameStyle("古风女名", oldSurnames, oldWomen),
-        nameStyle("现代姓名", newSurnames, newMen, newWomen),
-        nameStyle("古风复姓", compoundSurnames, oldMen, oldWomen),
-    )
+private val names = NameStyle.entries.map { style ->
+    Style(style.label) { random -> style.drawNames(style.gender, random) }
+}
 
 private fun locality(a: String, b: String, c: String, endings: String, detail: String): Idea = { random ->
     Inspiration(listOf(a, b, c).random(random) + endings.random(random), detail)

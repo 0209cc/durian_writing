@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -51,6 +52,30 @@ internal fun CardTag(label: String, remove: (() -> Unit)? = null) {
             if (remove != null) Icon(InkIcon.X, null, Modifier.size(14.dp), c.onSurfaceVariant)
         }
     }
+}
+
+internal data class SendReview(
+    val snapshot: Book,
+    val batches: Int,
+    val coverage: MemoryCoverage?,
+    val later: Boolean,
+) {
+    val needsConfirmation get() = batches > 0 || snapshot.chat.files.isNotEmpty() || later || (coverage?.missing ?: 0) > 0
+}
+
+internal fun Book.sendReview(prompt: String, limit: Int): SendReview {
+    val plan = readingPlan(prompt, limit)
+    val memory = memoryForTurn(prompt)
+    val batches = if (memory != null && memory.cost > turnMemoryBudget(prompt, limit)) {
+        val extra = memory.overflow(limit)
+        splitArticle(extra.text, extra.chunkSize).size
+    } else 0
+    return SendReview(
+        this,
+        batches + if (plan.active) splitArticle(plan.text, plan.chunkSize).size else 0,
+        if (memory != null) memoryCoverage() else null,
+        laterMemoryIds(prompt).isNotEmpty(),
+    )
 }
 
 @Composable
@@ -94,40 +119,39 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
     // 发送目标或对话或附件有变化时需要重新确认
     val cards = vm.boundCards
     val scope = rememberCoroutineScope()
-    var checking by remember { mutableStateOf(false) }
-    var review by remember(book, cards, route) { mutableStateOf<Int?>(null) }
+    // 提取完成时 book 会变，等待中的协程和确认框不能跟着旧 book 一起被丢弃。
+    var pending by remember { mutableStateOf<Job?>(null) }
+    var review by remember(book.id, chat.id, cards, route) { mutableStateOf<SendReview?>(null) }
+    val checking = pending != null
+    if (review != null && review?.snapshot != book) SideEffect { review = null }
     fun stillCurrent() = book == vm.book && cards == vm.boundCards && route == vm.route && !vm.importing && !vm.busy
     fun prepareSend() {
         if (checking) return
         if (!route.accepts(chat.files)) return vm.notify("当前模型仅接收文本，请切换图文模型或移除图片、视频和 PDF。")
-        checking = true
-        scope.launch {
+        pending = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
-                val batches =
-                    withContext(Dispatchers.Default) {
-                        val prompt = chat.requestText(cards)
-                        val plan = book.readingPlan(prompt, route.contextLimit)
-                        val memory = book.memoryForTurn(prompt)
-                        val batches =
-                            if (memory != null && memory.cost > book.turnMemoryBudget(prompt, route.contextLimit)) {
-                                val extra = memory.overflow(route.contextLimit)
-                                splitArticle(extra.text, extra.chunkSize).size
-                            } else 0
-                        batches + if (plan.active) splitArticle(plan.text, plan.chunkSize).size else 0
-                    }
-                if (!stillCurrent()) return@launch
-                if (batches > 0 || chat.files.isNotEmpty() || book.laterMemoryIds(chat.requestText(cards)).isNotEmpty())
-                    review = batches
+                val prompt = chat.requestText(cards)
+                val whole = !chat.isStudioChat && prompt.authorRequest().usesWholeBook()
+                // 等通读或自动提取落盘后，再核对后文章节、估算批次。期间不能悄悄改用另一份草稿。
+                if (whole) vm.memories.awaitAll(book)
+                val ready = if (whole) book.withLatestMemories(vm.library) else book
+                val check = withContext(Dispatchers.Default) { ready.sendReview(prompt, route.contextLimit) }
+                if (ready != vm.book || cards != vm.boundCards || route != vm.route || vm.importing || vm.busy) {
+                    vm.notify("书稿或发送内容已变化，请重新发送")
+                    return@launch
+                }
+                if (check.needsConfirmation) review = check
                 else vm.send()
             } catch (e: ContextTooLarge) {
                 vm.notify(e.message.orEmpty())
             } finally {
-                checking = false
+                pending = null
             }
         }
+        pending?.start()
     }
-    val batches = review
-    if (batches != null)
+    review?.takeIf { it.snapshot == book }?.let { check ->
+        val batches = check.batches
         InkAlert(
             onDismissRequest = { review = null },
             title = { Text(if (batches > 0) "确认分批阅读" else if (chat.files.isEmpty()) "确认发送全书记忆" else "确认发送附件") },
@@ -135,8 +159,11 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
                 Column(verticalArrangement = PaperSpace.fields) {
                     val host = runCatching { route.url().host }.getOrDefault("模型接口")
                     Text("发送给 $host · ${route.model}", color = c.onSurface)
-                    if (!chat.isStudioChat && chat.requestText(cards).authorRequest().usesWholeBook()) {
-                        Text("本轮会使用全书有效记忆，包括后文记忆；不会附加未关联的后文原稿。")
+                    check.coverage?.let { coverage ->
+                        Text("全书记忆覆盖 ${coverage.covered} / ${coverage.written} 章（不计空章）")
+                        if (coverage.missing > 0)
+                            Text("${coverage.missing} 章尚未提取或正文已修改。本轮只用有效记录；如需补齐，请先到故事记忆通读全书。")
+                        if (check.later) Text("包含后文记忆，不附加未关联的后文原稿。")
                     }
                     chat.files.forEach { file ->
                         Column {
@@ -159,6 +186,7 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
                 }
             },
         )
+    }
     val voice = !vm.busy && !chat.hasDraft
     var multiline by remember(chat.id) { mutableStateOf(false) }
     val expanded = multiline && chat.draft.isNotEmpty()
@@ -285,6 +313,7 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
                         focus.clearFocus()
                         when {
                             !book.sameChat(vm.book) -> Unit
+                            checking -> pending?.cancel()
                             vm.busy -> vm.stop()
                             voice -> dictate()
                             vm.route.key.isBlank() -> settings()
@@ -295,6 +324,13 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
                     },
                     Modifier.align(Alignment.BottomEnd).size(48.dp),
                 ) {
+                    if (checking) {
+                        Box(contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                            Icon(InkIcon.Square, "取消等待记忆与附件核对", Modifier.size(12.dp))
+                        }
+                        return@IconButton
+                    }
                     val icon =
                         when {
                             vm.busy -> InkIcon.Square

@@ -24,7 +24,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
@@ -110,7 +109,7 @@ internal fun SlipSettings(chapter: Chapter, session: EditorSession, pins: SlipPi
             )
         }
         Text(
-            if (selected == Slip.Plan) "与本章蓝图同步，自动保存" else "仅保存在本章，不随正文发给智能体",
+            if (selected == Slip.Plan) "与本章蓝图同步，自动保存" else "与素材库的灵感便签同步，不随正文发给智能体",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -220,7 +219,7 @@ internal fun SlipPanel(
     session: EditorSession,
     motion: SlipMotion,
     focusChanged: (Boolean) -> Unit,
-    blueprint: () -> Unit,
+    expandEditor: () -> Unit,
     hide: () -> Unit,
     unpin: () -> Unit,
 ) {
@@ -243,20 +242,11 @@ internal fun SlipPanel(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
-                if (item == Slip.Plan)
-                    TextButton(blueprint) {
-                        Text("章节蓝图", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Icon(InkIcon.ChevronRight, null, Modifier.size(16.dp))
-                    }
-                else
-                    Text(
-                        "本章便签",
-                        Modifier.padding(start = 8.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                TextButton(expandEditor) {
+                    Text(if (item == Slip.Plan) "章节蓝图" else chapter.memoTitle.ifBlank { "灵感便签" },
+                        Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(InkIcon.ChevronRight, null, Modifier.size(16.dp))
+                }
             }
             TextButton(unpin) { Text("取消悬浮", style = MaterialTheme.typography.labelMedium) }
             IconButton(hide) { Icon(InkIcon.ChevronUp, "收起${item.label}", Modifier.size(20.dp)) }
@@ -269,7 +259,9 @@ internal fun SlipPanel(
                 .padding(horizontal = 12.dp)
                 .onFocusChanged { focusChanged(it.isFocused) }
                 .semantics { contentDescription = "${item.label}内容" },
-            textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onSurface),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                color = if (item == Slip.Memo) c.memoColor(chapter.memoInk) else c.onSurface
+            ),
             cursorBrush = SolidColor(c.tertiary),
             decorationBox = { field ->
                 Box(Modifier.fillMaxSize(), propagateMinConstraints = true) {

@@ -86,7 +86,7 @@ enum class Page(val tab: Boolean = false) {
     Chat(true),
     Workshop(true),
     Profile(true),
-    Materials,
+    Materials(true),
     Catalog,
     Editor,
     Settings,
@@ -125,6 +125,9 @@ private fun Workspace(vm: Notebook) {
     val tabs = rememberSaveableStateHolder()
     var stack by rememberSaveable { mutableStateOf<List<Page>>(listOf(Page.Books)) }
     val page = stack.last()
+    var memoId by rememberSaveable(vm.book.id) { mutableStateOf<String?>(null) }
+    var chapterMemo by rememberSaveable(vm.book.id) { mutableStateOf(false) }
+    val memo = if (page == Page.Materials) memoId?.let { vm.book.findMemo(it, chapterMemo) } else null
     var sheet by rememberSaveable { mutableStateOf("") }
     val open: (Page) -> Unit = { destination ->
         focus.clearFocus()
@@ -133,7 +136,7 @@ private fun Workspace(vm: Notebook) {
         stack =
             when {
                 // 从聊天入口打开主对话而从写作工具进入时要保留返回位置
-                destination.tab && destination != Page.Chat -> listOf(destination)
+                destination.tab && destination != Page.Chat && destination != Page.Materials -> listOf(destination)
                 previous >= 0 -> stack.take(previous + 1)
                 else -> stack + destination
             }
@@ -245,7 +248,11 @@ private fun Workspace(vm: Notebook) {
                                     when (page) {
                                         Page.Books -> Books(vm, open, pick, export)
                                         Page.Workshop -> Workshop(vm, open)
-                                        Page.Materials -> Materials(vm, open, pick, { sheet = "prompts" }, back)
+                                        Page.Materials ->
+                                            Materials(vm, open, pick, if (stack.size > 1) back else null, memo) { id, linked ->
+                                                chapterMemo = linked
+                                                memoId = id
+                                            }
                                         Page.Catalog ->
                                             key(vm.book.id) {
                                                 Catalog(vm, back, open, ask, export) { drawer(Sidebar.Chapters) }
@@ -263,7 +270,7 @@ private fun Workspace(vm: Notebook) {
                             .padding(bottom = if (page == Page.Cover && !WindowInsets.isImeVisible) 66.dp else 0.dp),
                     )
                 }
-                if (page.tab && stack.size == 1 && !WindowInsets.isImeVisible)
+                if (page.tab && stack.size == 1 && memo == null && !WindowInsets.isImeVisible)
                     BottomMenu(page) { tab ->
                         focus.clearFocus()
                         stack = listOf(tab)

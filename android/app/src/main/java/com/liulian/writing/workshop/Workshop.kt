@@ -9,7 +9,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -18,17 +17,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.random.Random
-
-private val InspirationKind.icon: ImageVector
-    get() =
-        when (this) {
-            InspirationKind.Name -> InkIcon.UsersRound
-            InspirationKind.Art -> InkIcon.Zap
-            InspirationKind.Sect -> InkIcon.Mountain
-            InspirationKind.Place -> InkIcon.Map
-            InspirationKind.Relic -> InkIcon.Diamond
-            InspirationKind.Hook -> InkIcon.Lightbulb
-        }
 
 private fun Book.hasIdea(kind: InspirationKind, idea: Inspiration) =
     when (kind) {
@@ -56,32 +44,6 @@ internal fun Library.collectIdea(owner: String, kind: InspirationKind, idea: Ins
 }
 
 @Composable
-private fun RowScope.StudioLink(title: String, icon: ImageVector, action: () -> Unit) {
-    val c = MaterialTheme.colorScheme
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
-    Surface(
-        onClick = action,
-        modifier = Modifier.weight(1f),
-        shape = shape,
-        color = c.surface.copy(alpha = .72f),
-        border = BorderStroke(.5.dp, c.outlineVariant.copy(.60f)),
-    ) {
-        Column(
-            Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(vertical = PaperSpace.inline),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-        ) {
-            Icon(icon, null, Modifier.size(21.dp), c.tertiary)
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-        }
-    }
-}
-
-@Composable
 internal fun Workshop(vm: Notebook, open: (Page) -> Unit) {
     val c = MaterialTheme.colorScheme
     val book = vm.book
@@ -92,23 +54,50 @@ internal fun Workshop(vm: Notebook, open: (Page) -> Unit) {
     var customNameSheet by rememberSaveable { mutableStateOf(false) }
     var naming by rememberSaveable { mutableStateOf(false) }
     if (naming) StudioGenerator(vm, open, { naming = false })
-    var customActive by rememberSaveable { mutableStateOf(false) }
-    var gender by rememberSaveable { mutableStateOf("不限") }
-    var length by rememberSaveable { mutableIntStateOf(3) }
-    var surname by rememberSaveable { mutableStateOf("") }
-    val batch =
-        remember(kind, style, seed, customActive, gender, length, surname) {
-            if (customActive) customNames(gender, length, surname, Random(seed)) else inspire(kind, style, Random(seed))
+    val names = kind == InspirationKind.Name
+    val preset = NameStyle.entries.getOrNull(style) ?: NameStyle.AncientMan
+    var customActive by rememberSaveable(kind, style) { mutableStateOf(false) }
+    var gender by rememberSaveable(kind, style) { mutableStateOf(preset.gender) }
+    var length by rememberSaveable(kind, style) { mutableIntStateOf(preset.defaultLength) }
+    var surname by rememberSaveable(kind, style) { mutableStateOf("") }
+    var first by rememberSaveable(kind, style) { mutableStateOf("") }
+    var last by rememberSaveable(kind, style) { mutableStateOf("") }
+    val batch = remember(kind, style, seed, customActive, gender, length, surname, first, last) {
+        when {
+            !customActive -> inspire(kind, style, Random(seed))
+            names -> customNames(gender, length, surname, Random(seed), preset)
+            else -> inspire(kind, style, Random(seed)).map { it.customized(kind, first, last) }
         }
+    }
     val styles = remember(kind) { kind.styles }
     val scroll = rememberScrollState()
     val context = LocalContext.current
-    if (customNameSheet)
-        PaperSheet("自定义名字", { customNameSheet = false }) {
+    if (customNameSheet && !names) {
+        val plot = kind == InspirationKind.Hook
+        PaperSheet("自定义 · ${styles[style]}", { customNameSheet = false }) {
+            var a by rememberSaveable { mutableStateOf(first) }
+            var b by rememberSaveable { mutableStateOf(last) }
+            PaperField(a, { a = it.take(24) }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text(if (plot) "主角" else "名称前缀") })
+            PaperField(b, { b = it.take(24) }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text(if (plot) "场景" else "名称后缀") })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = PaperSpace.actions) {
+                LineButton({ a = ""; b = "" }, Modifier.weight(1f)) { Text("重置条件") }
+                InkButton({
+                    first = a.trim()
+                    last = b.trim()
+                    customActive = first.isNotEmpty() || last.isNotEmpty()
+                    seed = Random.nextInt()
+                    customNameSheet = false
+                }, Modifier.weight(1f)) { Text("生成灵感") }
+            }
+        }
+    } else if (customNameSheet)
+        PaperSheet("自定义名字 · ${preset.label}", { customNameSheet = false }) {
             var customGender by rememberSaveable { mutableStateOf(gender) }
             var customLength by rememberSaveable { mutableIntStateOf(length) }
             var customSurname by rememberSaveable { mutableStateOf(surname) }
-            val valid = validSurname(customSurname, customLength)
+            val valid = preset.accepts(customSurname, customLength)
             Text("性别", style = MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = PaperSpace.actions) {
                 listOf("不限", "男", "女").forEach { value ->
@@ -136,13 +125,13 @@ internal fun Workshop(vm: Notebook, open: (Page) -> Unit) {
                 label = { Text("姓氏") },
                 placeholder = { Text("留空随机，支持复姓") },
             )
-            if (!valid) Text("姓氏限 1–2 字，须短于姓名。", color = c.error, style = MaterialTheme.typography.bodySmall)
+            if (!valid) Text(if (preset == NameStyle.Compound) "复姓需两字，姓名至少三字。" else "姓氏限 1–2 字，须短于姓名。", color = c.error, style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = PaperSpace.actions) {
                 LineButton(
                     {
                         customSurname = ""
-                        customGender = "不限"
-                        customLength = 3
+                        customGender = preset.gender
+                        customLength = preset.defaultLength
                     },
                     Modifier.weight(1f),
                 ) {
@@ -202,17 +191,15 @@ internal fun Workshop(vm: Notebook, open: (Page) -> Unit) {
                             Icon(if (vm.busy) InkIcon.Lock else InkIcon.ChevronDown, "切换作品", Modifier.size(16.dp))
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PaperSpace.group)) {
-                        StudioLink("工作流建书", InkIcon.Workflow) { open(Page.Workflow) }
-                        StudioLink("封面工坊", InkIcon.Palette) { open(Page.Cover) }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PaperSpace.group)) {
-                        StudioLink("地图绘制", InkIcon.Map) { open(Page.Atlas) }
-                        StudioLink("AI 拆书", InkIcon.BookOpen) { open(Page.Study) }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PaperSpace.group)) {
-                        StudioLink("书名生成器", InkIcon.Pencil) { naming = true }
-                        StudioLink("故事记忆", InkIcon.NotebookText) { open(Page.Memory) }
+                    PaperPanel(Modifier.fillMaxWidth(), 18) {
+                        ToolGrid(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), columns = 3) {
+                            tile(InkIcon.Workflow, "工作流建书") { open(Page.Workflow) }
+                            tile(InkIcon.Pencil, "书名生成器") { naming = true }
+                            tile(InkIcon.BookOpen, "AI 拆书") { open(Page.Study) }
+                            tile(InkIcon.Palette, "封面工坊") { open(Page.Cover) }
+                            tile(InkIcon.Map, "地图绘制") { open(Page.Atlas) }
+                            tile(InkIcon.NotebookText, "故事记忆") { open(Page.Memory) }
+                        }
                     }
                 }
             }
@@ -220,33 +207,30 @@ internal fun Workshop(vm: Notebook, open: (Page) -> Unit) {
                 Modifier.fillMaxWidth().padding(horizontal = PaperSpace.section).padding(bottom = PaperSpace.section),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                InkRule(Modifier.padding(vertical = PaperSpace.inline))
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("灵感拾取", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                    InkRule(Modifier.weight(1f).padding(start = 16.dp))
+                }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val tabWidth = 38.dp + 60.dp * LocalDensity.current.fontScale
-                    val columns = if (maxWidth < tabWidth * 2) 1 else if (maxWidth < tabWidth * 3) 2 else 3
-                    Column(Modifier.selectableGroup().padding(bottom = PaperSpace.inline)) {
+                    val width = 24.dp + 58.dp * LocalDensity.current.fontScale
+                    val columns = (maxWidth / width).toInt().coerceIn(1, 3)
+                    Column(Modifier.selectableGroup()) {
                         InspirationKind.entries.chunked(columns).forEach { row ->
-                            Row(Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = PaperSpace.actions) {
                                 row.forEach { item ->
-                                    InkChoice(
-                                        item == kind,
-                                        {
-                                            if (kind != item) {
-                                                kind = item
-                                                style = 0
-                                                if (item != InspirationKind.Name) customActive = false
-                                            }
-                                        },
-                                        { Text(item.label) },
-                                        Modifier.weight(1f),
-                                        leadingIcon = { Icon(item.icon, null, Modifier.size(16.dp)) },
-                                    )
+                                    val fill = if (item == kind) c.tertiary.copy(.11f) else androidx.compose.ui.graphics.Color.Transparent
+                                    InkChoice(item == kind, {
+                                        if (kind != item) {
+                                            kind = item
+                                            style = 0
+                                        }
+                                    }, { Text(item.label) }, Modifier.weight(1f).background(fill, NoteShape))
                                 }
                             }
                         }
                     }
                 }
-                FormRule()
+                FormRule(Modifier.padding(vertical = 4.dp))
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
                     val wideLabels = styles.any { it.length > 2 }
@@ -259,7 +243,7 @@ internal fun Workshop(vm: Notebook, open: (Page) -> Unit) {
                                     group.forEach { index ->
                                         Box(
                                             Modifier.weight(1f)
-                                                .selectable(!customActive && style == index, role = Role.Tab) {
+                                                .selectable(style == index, role = Role.Tab) {
                                                     style = index
                                                     customActive = false
                                                 }
@@ -270,7 +254,7 @@ internal fun Workshop(vm: Notebook, open: (Page) -> Unit) {
                                                 styles[index],
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color =
-                                                    if (!customActive && style == index) c.tertiary
+                                                    if (style == index) c.tertiary
                                                     else c.onSurfaceVariant,
                                             )
                                         }
@@ -286,21 +270,21 @@ internal fun Workshop(vm: Notebook, open: (Page) -> Unit) {
                     horizontalArrangement = PaperSpace.actions,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (kind == InspirationKind.Name) {
-                        TextButton(
-                            { customNameSheet = true },
-                            Modifier.weight(1f, fill = false),
-                            contentPadding = PaddingValues(horizontal = 6.dp),
-                        ) {
-                            Icon(InkIcon.SlidersHorizontal, null, Modifier.size(16.dp))
-                            val label =
-                                if (customActive) "${surname.ifEmpty { "随机姓" }} · $gender · $length 字" else "自定义"
-                            Text(label, Modifier.padding(start = 6.dp))
+                    TextButton(
+                        { customNameSheet = true },
+                        Modifier.weight(1f, fill = false),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) {
+                        Icon(InkIcon.SlidersHorizontal, null, Modifier.size(16.dp))
+                        val label = when {
+                            !customActive -> "自定义"
+                            names -> "${surname.ifEmpty { "随机姓" }} · $gender · $length 字"
+                            else -> listOf(first, last).filter { it.isNotBlank() }.joinToString(" · ")
                         }
+                        Text(label, Modifier.padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     RefreshIdeas { seed = Random.nextInt() }
                 }
-                val names = kind == InspirationKind.Name
                 for (idea in batch) {
                     val saved = book.hasIdea(kind, idea)
                     FormRule()
@@ -309,7 +293,7 @@ internal fun Workshop(vm: Notebook, open: (Page) -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(idea.title, style = MaterialTheme.typography.titleMedium)
+                            Text(idea.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (idea.detail.isNotBlank())
                                 Text(
                                     idea.detail,

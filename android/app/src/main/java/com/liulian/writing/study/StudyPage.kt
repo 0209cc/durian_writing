@@ -162,6 +162,7 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
             busy -> s.task?.cancel()
             plan != null && s.notes.isNotEmpty() && vm.library.books.none { it.id == s.report?.id } -> discard = true
             plan != null -> s.resetNotes()
+            s.reader.localVolume != null -> s.reader.exitPage()
             book != null -> s.select(null)
             s.reader.entry != null -> {
                 s.reader.leave()
@@ -222,8 +223,12 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
             return@Column
         }
         val reading = s.reader.entry.takeIf { book == null }
-        if (reading != null && s.reader.chapter != null) {
-            ReadingDesk(s.reader, reading, !busy, vm::notify)
+        val chapter = s.reader.chapter
+        val volume = s.reader.localVolume ?: remember(reading) { reading?.let(::ReadingVolume) }
+        if (volume != null && chapter != null) {
+            // 翻章只换正文，不重复开关系统状态栏。
+            ReadingStatusBar()
+            key(volume.key, volume.position) { PagedChapter(s.reader, volume, chapter, !busy, vm::notify) }
             return@Column
         }
         HomeHeader(reading?.hit?.title ?: if (plan != null || saved != null) "拆书笔记" else "AI 拆书", leave)
@@ -354,6 +359,8 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
                                         Icon(InkIcon.Image, if (book.coverImage.isEmpty()) "添加封面" else "更换封面")
                                     }
                             }
+                            if (!book.isRankMaterial && s.reader.entry == null && book.chapters.isNotEmpty())
+                                LineButton({ s.reader.readLocal(book) }, enabled = !busy) { Text("阅读本地书") }
                             if (!book.isRankMaterial && book.blurb.isNotBlank()) BookIntroduction(book.blurb)
                             FormRule()
                         }

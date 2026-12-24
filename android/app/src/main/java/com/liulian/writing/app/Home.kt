@@ -22,6 +22,7 @@ private data class Destination(val label: String, val icon: ImageVector, val pag
 private val destinations =
     listOf(
         Destination("书架", InkIcon.BookOpen, Page.Books),
+        Destination("素材库", InkIcon.FolderOpen, Page.Materials),
         Destination("智能体", InkIcon.Sparkles, Page.Chat),
         Destination("创意工坊", InkIcon.WandSparkles, Page.Workshop),
         Destination("我的", InkIcon.UserRound, Page.Profile),
@@ -32,7 +33,8 @@ fun BottomMenu(current: Page, open: (Page) -> Unit) {
     val c = MaterialTheme.colorScheme
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Row(
-            Modifier.widthIn(max = 640.dp).fillMaxWidth().selectableGroup().padding(horizontal = 8.dp, vertical = 6.dp)
+            Modifier.widthIn(max = 640.dp).fillMaxWidth().selectableGroup().padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.Bottom,
         ) {
             destinations.forEach { item ->
                 val selected = current == item.page
@@ -44,7 +46,8 @@ fun BottomMenu(current: Page, open: (Page) -> Unit) {
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(Modifier.size(56.dp, 30.dp), contentAlignment = Alignment.Center) {
+                    if (item.page == Page.Chat) AgentSeal(selected)
+                    else Box(Modifier.size(56.dp, 30.dp), contentAlignment = Alignment.Center) {
                         Icon(item.icon, null, Modifier.size(22.dp), c.onSurfaceVariant)
                     }
                     Text(
@@ -59,6 +62,32 @@ fun BottomMenu(current: Page, open: (Page) -> Unit) {
                 }
             }
         }
+    }
+}
+
+// 用两笔不闭合的飞白圈出墨心，给正中的写作助手留一个独立的印记。
+@Composable
+private fun AgentSeal(selected: Boolean) {
+    val c = MaterialTheme.colorScheme
+    val ink = if (selected) c.tertiary else c.primary
+    Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val d = size.minDimension
+            drawCircle(ink, d * .416f)
+            fun arc(inset: Float, start: Float, sweep: Float, width: Float) {
+                val edge = d * inset
+                drawArc(
+                    ink.copy(alpha = .8f), start, sweep, false,
+                    topLeft = androidx.compose.ui.geometry.Offset(edge, edge),
+                    size = androidx.compose.ui.geometry.Size(d - 2 * edge, d - 2 * edge),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(d * width, cap = StrokeCap.Round),
+                )
+            }
+            arc(.055f, 123f, 219f, .043f)
+            arc(.037f, 8f, 97f, .018f)
+            arc(.013f, 177f, 64f, .012f)
+        }
+        Icon(InkIcon.Sparkles, null, Modifier.size(27.dp), if (selected) c.onTertiary else c.onPrimary)
     }
 }
 
@@ -228,27 +257,6 @@ fun Profile(vm: Notebook, open: (Page) -> Unit, prompts: () -> Unit, about: () -
                     ) {
                         Text("详细数据", style = MaterialTheme.typography.labelLarge, color = c.tertiary)
                         Icon(InkIcon.ChevronRight, null, Modifier.size(18.dp), c.tertiary)
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(PaperSpace.group)) {
-                listOf(Triple("继续写作", vm.book.title, Page.Editor), Triple("素材库", "文字与图片", Page.Materials)).forEach {
-                    (label, value, page) ->
-                    PaperPanel(Modifier.weight(1f), 20) {
-                        Column(
-                            Modifier.fillMaxWidth().clickable { open(page) }.padding(PaperSpace.group),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(PaperSpace.inline),
-                        ) {
-                            Text(label, style = MaterialTheme.typography.titleMedium, color = c.primary)
-                            Text(
-                                value,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = c.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     }
                 }
             }

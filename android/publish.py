@@ -72,6 +72,12 @@ SHOTS = (
     "agent-child",
     "typography",
     "studio-multi",
+    "memo-edit",
+    "memo-inks",
+    "memo-preview",
+    "materials-213",
+    "materials-add",
+    "mine-213",
     "reading-shelf",
     "reading-chapter",
     "rank-download",
@@ -80,11 +86,11 @@ SHOTS = (
     "delete-confirm",
     "font-import",
 )
-EXTRA = """.editorconfig .gitignore app/.gitignore app/proguard-rules.pro app/build.gradle art/ink.py art/platforms.md build.gradle
-engine/.gitignore engine/README.md engine/agent.js engine/agent.test.mjs engine/book.js engine/build.mjs
+EXTRA = """.editorconfig .gitignore app/.gitignore app/proguard-rules.pro app/build.gradle art/ink.py build.gradle
+engine/.gitignore engine/agent.js engine/agent.test.mjs engine/book.js engine/build.mjs
 engine/compat.js engine/openai.js engine/package-lock.json engine/package.json engine/platform.js
 gradle.properties gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties gradlew gradlew.bat
-harness/NOTICES.txt harness/README.md harness/build.py harness/package-lock.json harness/package.json harness/smoke.py
+harness/NOTICES.txt harness/build.py harness/package-lock.json harness/package.json harness/smoke.py
 runtime/bridge.mjs runtime/native.py runtime/native.sha256 runtime/prepare.py runtime/test_bridge.py settings.gradle publish.py""".split()
 
 

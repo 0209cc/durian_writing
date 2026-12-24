@@ -4,7 +4,9 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -41,29 +43,48 @@ data class Route(
     }
 }
 
-class ModelClient(private val route: Route) {
-    private val http =
-        OkHttpClient.Builder()
-            .followRedirects(false)
-            .retryOnConnectionFailure(false)
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .callTimeout(4, TimeUnit.MINUTES)
-            .build()
+// 下一轮可以沿用已有连接，不必每次都重新握手。密钥和自定义请求头仍按本轮渠道填写。
+internal val modelTransport by lazy {
+    OkHttpClient.Builder()
+        .followRedirects(false)
+        .retryOnConnectionFailure(false)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .callTimeout(4, TimeUnit.MINUTES)
+        .build()
+}
+
+class ModelClient internal constructor(private val route: Route, transport: OkHttpClient) {
+    constructor(route: Route) : this(route, modelTransport)
+
+    // 共用连接池和工作线程，但每轮单独排队。停止一轮不能取消别的写作或校对请求。
+    private val http = transport.newBuilder().dispatcher(Dispatcher(transport.dispatcher.executorService)).build()
+    private val url by lazy { route.url() }
+    private val headers by lazy { route.headers() }
     @Volatile
     var failure: String? = null
         private set
 
     fun stop() = http.dispatcher.cancelAll()
 
-    suspend fun request(json: String, progress: (String) -> Unit): String = suspendCancellableCoroutine { future ->
-        val request = route.body(json)
-        val url = route.url()
-        if (url.host in setOf("api.openai.com", "api.deepseek.com"))
-            request.put("stream_options", JSONObject().put("include_usage", true))
-        val body = request.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-        val call = http.newCall(Request.Builder().url(url).headers(route.headers()).post(body).build())
+    suspend fun request(json: String, progress: (String) -> Unit): String =
+        withContext(Dispatchers.IO) {
+            // 审稿等入口可能从主线程进来，长文和图片的 JSON 转换也放到后台做。
+            val request = route.body(json)
+            if (url.host == "api.openai.com" || url.host == "api.deepseek.com")
+                request.put("stream_options", JSONObject().put("include_usage", true))
+            val body = request.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            val call = http.newCall(Request.Builder().url(url).headers(headers).post(body).build())
+            awaitReply(call, json, progress)
+        }
+
+    private suspend fun awaitReply(
+        call: Call,
+        json: String,
+        progress: (String) -> Unit,
+    ): String = suspendCancellableCoroutine { future ->
         future.invokeOnCancellation { call.cancel() }
+        if (!future.isActive) return@suspendCancellableCoroutine
         fun fail(msg: String) {
             failure = msg
             future.resumeWithException(IOException(msg))
@@ -96,17 +117,23 @@ class ModelClient(private val route: Route) {
                             val parts = CompletionStream()
                             val reader = stream.source()
                             var done = false
-                            while (future.isActive) {
-                                val line = reader.readUtf8Line() ?: break
-                                if (!line.startsWith("data:")) continue
-                                val data = line.substring(5).trim()
-                                if (data == "[DONE]") {
-                                    done = true
-                                    break
+                            try {
+                                // finish_reason 后面可能还有用量，收到 [DONE] 就结束，不等服务端关连接。
+                                while (future.isActive) {
+                                    val line = reader.readUtf8Line() ?: break
+                                    if (!line.startsWith("data:")) continue
+                                    val data = line.substring(if (line.startsWith("data: ")) 6 else 5).trim()
+                                    if (data == "[DONE]") {
+                                        done = true
+                                        break
+                                    }
+                                    if (data.isNotEmpty()) parts.push(data, progress)
                                 }
-                                if (data.isNotEmpty()) parts.push(data, progress)
+                            } finally {
+                                // 也照顾只发 [DONE] 的渠道和中途断线的草稿，取消后不再推送。
+                                if (future.isActive) parts.flush(progress)
                             }
-                            future.resume(parts.result(done))
+                            if (future.isActive) future.resume(parts.result(done))
                         } catch (_: Exception) {
                             fail("回复中断或格式不兼容，请重试")
                         }

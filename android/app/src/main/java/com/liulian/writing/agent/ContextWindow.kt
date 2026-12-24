@@ -60,7 +60,11 @@ internal fun JSONObject?.usageStats() =
         )
 
 // 按文字种类粗估并留些余量而不模拟具体模型的分词方式
-internal fun tokensOf(s: String): Int {
+internal fun tokensOf(s: String): Int = roundedTokens(tokenUnits(s))
+
+private fun roundedTokens(units: Long) = ((units + 11) / 12).toInt()
+
+private fun tokenUnits(s: String): Long {
     var units = 0L
     for (ch in s) units +=
         when {
@@ -68,7 +72,7 @@ internal fun tokensOf(s: String): Int {
             ch.isLetterOrDigit() || ch == ' ' -> 4
             else -> 8
         }
-    return ((units + 11) / 12).toInt()
+    return units
 }
 
 private fun String.safeCut(index: Int) =
@@ -122,29 +126,35 @@ internal fun Book.windowEstimate(style: String, prompt: String, schemaCost: Int 
 internal fun fitWindow(raw: String, limit: Int, frames: Int, archive: String = "", compacted: () -> Unit): String {
     val req = JSONObject(raw)
     val rows = req.getJSONArray("messages")
-    val list = List(rows.length()) { rows.getJSONObject(it) }.toMutableList()
-    val lastUser = list.indexOfLast { it.optString("role") == "user" }
     val budget = inputBudget(limit) - frames * 900
-    fun size() = tokensOf(req.toString()) + list.size * 6
-    if (size() <= budget) return raw
+    var units = tokenUnits(req.toString())
+    if (roundedTokens(units) + rows.length() * 6 <= budget) return raw
     compacted()
+    // 超窗才拆开算。只扣掉变动的 JSON 和分隔逗号，整包最后再取整，避免每删一对都重扫全文。
+    val list = MutableList(rows.length()) { rows.getJSONObject(it) }
+    val lastUser = list.indexOfLast { it.optString("role") == "user" }
+    fun size() = roundedTokens(units) + list.size * 6
+    fun removeRow(i: Int) {
+        units -= tokenUnits(list.removeAt(i).toString()) + tokenUnits(",")
+    }
     // 本轮之前只有普通对话所以先保留最近的问答
-    while (list.count { it.optString("role") == "user" } > 1 && size() > budget) {
+    while (size() > budget && list.count { it.optString("role") == "user" } > 1) {
         val i = list.indexOfFirst { it.optString("role") != "system" }
         if (i < 0 || i >= lastUser) break
-        list.removeAt(i)
+        removeRow(i)
         if (list.getOrNull(i)?.optString("role") == "assistant" && list[i].optJSONArray("tool_calls") == null)
-            list.removeAt(i)
-        req.put("messages", JSONArray(list))
+            removeRow(i)
     }
+    if (list.size != rows.length()) req.put("messages", JSONArray(list))
+    if (size() <= budget) return req.toString()
     // 只裁剪正文而不改动工具参数和调用编号或服务要求保留的推理内容
     val resizable = list.filter { it.optString("role") in setOf("tool", "system") && it.opt("content") is String }
-    for (row in resizable.sortedByDescending { tokensOf(it.optString("content")) }) {
+    for ((row, cost) in resizable.map { it to tokensOf(it.getString("content")) }.sortedByDescending { it.second }) {
         val difference = size() - budget
         if (difference <= 0) break
         val source = row.getString("content")
         val floor = if (row.optString("role") == "system") 850 else 120
-        val cap = (tokensOf(source) - difference - 60).coerceAtLeast(floor)
+        val cap = (cost - difference - 60).coerceAtLeast(floor)
         // 这段结尾由本机拼接而不是靠识别作者原文里的标记找出来的
         // 先缩短周围的摘录再考虑裁剪为衔接情节准备的资料
         val protected = row.optString("role") == "system" && archive.isNotEmpty() && source.endsWith(archive)
@@ -153,6 +163,8 @@ internal fun fitWindow(raw: String, limit: Int, frames: Int, archive: String = "
                 val available = (cap - tokensOf(archive) - 2).coerceAtLeast(850)
                 source.removeSuffix(archive).withinTokens(available) + "\n" + archive
             } else source.withinTokens(cap)
+        // 换行和引号写进 JSON 会被转义，差额按转义后的内容算。
+        units += tokenUnits(JSONObject.quote(text)) - tokenUnits(JSONObject.quote(source))
         row.put("content", text)
     }
     if (size() > budget) throw ContextTooLarge("本轮工具、图片或指令仍超出上下文，请减少附件、关闭不必要的 MCP 或改用更大窗口。")

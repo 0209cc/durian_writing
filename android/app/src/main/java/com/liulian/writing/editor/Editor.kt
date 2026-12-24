@@ -44,6 +44,7 @@ internal enum class EditorPanel {
     Paper,
     Workspace,
     Slips,
+    Memo,
     Quick,
     Blueprint,
     Clues,
@@ -117,6 +118,14 @@ internal fun Editor(
                 expanded = item
             }
             BackHandler(panel == null && expanded != null) { showSlip(null) }
+            if (panel == EditorPanel.Memo) {
+                MemoPage(chapter.id, chapter.memoTitle, chapter.memo, chapter.title,
+                    { title -> session.update(chapter.id) { it.copy(memoTitle = title) } },
+                    { text -> session.update(chapter.id) { it.copy(memo = text) } }, close,
+                    inkIndex = chapter.memoInk,
+                    setInk = { ink -> session.update(chapter.id) { it.copy(memoInk = ink) } },
+                )
+            } else {
             val searching = panel == EditorPanel.Find
             var highlight by remember(searching) { mutableStateOf<TextRange?>(null) }
             var selectionStart by rememberSaveable { mutableIntStateOf(0) }
@@ -332,7 +341,7 @@ internal fun Editor(
                                     session,
                                     motion,
                                     { slipFocused = it },
-                                    blueprint = { open(EditorPanel.Blueprint) },
+                                    expandEditor = { open(if (shown == Slip.Plan) EditorPanel.Blueprint else EditorPanel.Memo) },
                                     hide = ::collapse,
                                     unpin = {
                                         showSlip(null)
@@ -608,6 +617,7 @@ internal fun Editor(
                 EditorPanel.Assistant -> EditorAssistant(toolValue(), chapter.annotationPrompt(), ask, close)
                 EditorPanel.Notes -> EditorNotes(book, chapter, session, ask, close)
                 else -> Unit
+            }
             }
         }
         if (panel == EditorPanel.Blueprint)

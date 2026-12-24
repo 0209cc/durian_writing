@@ -118,7 +118,9 @@ private fun readSourceRows(reader: Reader, existing: List<StudySource>, strict: 
         val obj = if (input.peek() == JsonToken.BEGIN_OBJECT) input.sourceObject() else null
         if (obj == null) input.skipValue()
         try {
-            val source = parseStudySource(obj ?: throw StudyError("不是书源对象"))
+            // 外部文件也可能写了 searchOnly，不能把它当作本机存档跳过兼容处理。
+            if (obj == null) throw StudyError("不是书源对象")
+            val source = parseStudySource(obj, saved = strict && obj.has("searchOnly"))
             if (strict || seen.add(source.resolve(source.url))) added += source else duplicates++
         } catch (e: StudyError) {
             if (strict) throw e
