@@ -1,34 +1,55 @@
+<div align="center">
+
+<img src="android/app/src/main/res/drawable-nodpi/quill.png" width="136" alt="榴莲写作的墨羽与朱印" />
+
 # 榴莲写作
 
-一款在 Android 手机上写长篇小说的应用。书稿存在本机，不用注册，也不用先配一个模型才能动笔。
+**在 Android 手机上写长篇小说。书稿留在手机里，没网也能接着写。**
 
-写到一半，忽然想起前几章有个细节没交代，可以从正文上方拉下便签，记一句「渡口那封信，谁拆过？」。便签跟着这一章走，导出正文时不会夹进去。要是想把这件事留到后面揭晓，就在作品目录里记一条伏笔。
+Android 8.0 及以上 · 不用注册 · 可选接入自己的模型
 
-| 写正文 | 创意工坊 | 拆书笔记 |
+[使用手册](GUIDE.md)　·　[导入旧稿](GUIDE.md#导入导出与隐私)　·　[自己编译](#自己编译)
+
+</div>
+
+| 写正文 | 给角色起名 | 读拆书笔记 |
 | :---: | :---: | :---: |
-| <img src="docs/editor.png" width="235" alt="编辑器里的章纲、便签和标点栏"> | <img src="docs/workshop.png" width="235" alt="随机姓名和角色小传"> | <img src="docs/study-cards.png" width="235" alt="按章节证据分析人物能力的代价"> |
+| <img src="docs/editor.png" width="235" alt="正文上方展开的章纲和便签"> | <img src="docs/workshop.png" width="235" alt="创意工坊里的姓名和人物小传"> | <img src="docs/study-cards.png" width="235" alt="拆书卡片里的能力限制与章节依据"> |
 
-## 从一本书开始
+## 从第一章写起
 
-在书架新建作品，或者导入 TXT、Markdown、未加密的 EPUB。想直接写就打开第一章，大纲和人设以后再补也行。
+在书架新建一本书，起个暂用名，点开第一章就能写。手里已有半本稿子，也可以导入 TXT、Markdown 或未加密的 EPUB，预览分章后接着写。
 
-- **起名。** 在「创意工坊 → 随机名字 → 自定义」填上「上官」，选女、四个字，就能得到六个候选。喜欢哪个就收进角色卡。角色名在正文里可以标颜色，也可以显示小头像。
-- **改稿。** 在「智能体」关联前几章，问一句「主角这时应该知道信是谁写的吗？」。需要改正文时，可以逐段对照，保留原句或采纳修改。
-- **拆书。** 选一章或一段目录，看看开篇把悬念留在了哪里、主角的优势有什么限制。分项卡片附上对应的目录序号和事件。把笔记加入书架，之后从「AI 拆书 → 我的书架」点「回看」，不用再跑一遍模型。
+写到一半，突然想到渡口那封信还没交代去处。先从正文上方拉下便签，记一笔，收起来继续写。便签跟着这一章走，交稿时不会混进正文。要是打算几十章以后才揭晓，就把它记到伏笔里。
 
-更多用法见[使用手册](GUIDE.md)，包括工作区配置、地图绘制、封面排版和备份恢复。
+- **想不起前面怎么写的？** 在时间线上找事件，点回原章。关系图谱能按章节查看，方便核对两个人当时究竟认不认识。
+- **新角色还没名字？** 去创意工坊选姓氏、性别和字数。起名不用联网，挑中一个就能存成角色卡。还可以画一张地图，把渡口、驿道和山寺的位置定下来。
+- **习惯用自己的字体？** 在「我的 → 设置 → 字体导入」选 TTF 或 OTF，书架、编辑器、对话和阅读页一起换。行距、缩进、纸张和光标下方的留白在「码字设置」里单独调。
 
-## 用 AI 之前
+## 想找人帮忙看稿时
 
-应用内置了 DeepSeek Harness（DSH）的智能体循环，**不包含离线大模型**。在「我的 → 模型管理」添加兼容 OpenAI Chat Completions 的服务，填自己的 API Key。设备无法启动 Node 时可以用轻量模式。
+在「我的 → 模型管理」添加兼容 OpenAI Chat Completions 的服务，填好模型名和自己的 API Key。应用内置 DeepSeek Harness（DSH）智能体，负责读稿、调用工具和整理回复，**安装包里不含离线大模型**。
 
-AI 请求会把相关书稿、设定和对话发给你选的服务商，长篇拆书可能发起多次请求。手写、整理角色卡、随机起名都不需要密钥。
+| 想做的事 | 从哪里开始 |
+| --- | --- |
+| 看看这一章哪里说不通 | 在智能体里关联前几章，或点「＋ → 子代理审稿」，分别看人物动机和情节逻辑。审稿不改原文。 |
+| 接着写一段 | 在对话里看单独排出的小说稿。点「追加正文」后先核对预览，说明文字不会一起写进章节。 |
+| 理清一部长篇的前后关系 | 在「创意工坊 → 故事记忆」通读全书，按章核对人物、称谓、伏笔和时间线。 |
+| 研究一本书的开篇 | 在「AI 拆书」选择有权使用的章节，按人物、钩子、世界观等栏目看笔记，再回原文对照。 |
 
-**换手机或卸载前，请先导出完整作品 JSON。** TXT 适合交稿，但不能恢复人物资料、批注和历史版本。备份是明文，请妥善保存。
+使用模型时，相关书稿、设定和对话会发给你选的服务商。通读、拆书和自动提取记忆可能多次计费。只想自己写，跳过模型设置就行。
+
+## 找书和阅读
+
+从「创意工坊 → AI 拆书 → 在线找书」进入书源管理。可以扫码、填 HTTPS 地址、粘贴 JSON，或选择不超过 50 MB 的书源文件。应用只读取能识别的静态规则，不执行书源里的脚本。搜索词会发给已启用的站点，建议只打开需要的几个。
+
+在线书架和自己的书稿分开放。翻页时手指从页眉、正文或页脚起滑都行，点左上角书名回目录。下次点「续读」，会回到上次读到的地方。支持离线保存的章节可以提前下载。
+
+> **换手机或卸载前，先导出完整作品 JSON。** TXT 适合交稿，恢复角色卡、批注和历史版本要用完整备份。备份是明文，请自己保管。在线书架和地图工程不在作品备份里。
 
 ## 自己编译
 
-项目用 Kotlin 和 Jetpack Compose，最低支持 Android 8.0。准备好 JDK 21、Android SDK Platform 37、Build Tools 36.0.0 和 Python 3.11+。用 Android Studio 打开 `android/`，或在仓库根目录运行：
+用 Android Studio 打开 [android](android)。准备 JDK 21、Android SDK Platform 37、Build Tools 36.0.0 和 Python 3.11 或更高版本。从 GitHub 克隆后，在仓库根目录运行：
 
 ```sh
 cd android
@@ -36,8 +57,29 @@ python runtime/native.py --node-only
 ./gradlew :app:assembleDebug
 ```
 
-Windows 下把 `./gradlew` 换成 `.\gradlew.bat`。安装包在 `android/app/build/outputs/apk/debug/app-debug.apk`。
+Windows 下把 `./gradlew` 换成 `.\gradlew.bat`。调试安装包在 `android/app/build/outputs/apk/debug/app-debug.apk`。
 
-两个架构的 Node 可执行文件都超过 GitHub 单文件限制。上面的 Python 脚本会从 Node.js 官网下载 24.22.3 的 arm64 和 x64 归档，校验 SHA-256 后还原这两个文件。完整源码压缩包已经包含它们，可以跳过这一步。
+两个架构的 Node 可执行文件超过 GitHub 单文件上限，脚本会从 Node.js 官网下载并校验它们。如果拿到的是已经带有这两个文件的完整源码包，可以跳过 Python 这一步。
 
-运行 `./gradlew :app:testDebugUnitTest :app:lintDebug` 做本地检查。想改智能体，可以从 [DSH 运行包](android/harness/README.md) 和 [轻量引擎](android/engine/README.md) 看起。
+<details>
+<summary>参与开发：代码目录与测试</summary>
+
+界面使用 Kotlin 和 Jetpack Compose。[应用源码](android/app/src/main/java/com/liulian/writing)按功能分目录，包名统一为 `com.liulian.writing`。
+
+| 目录 | 内容 |
+| --- | --- |
+| `app`、`library` | 页面切换、书库、备份和导入导出 |
+| `editor`、`story` | 编辑器、码字统计、人物、设定与故事记忆 |
+| `agent` | 对话、模型请求和设备端引擎 |
+| `workshop`、`publishing` | 起名、地图、封面和发布 |
+| `study`、`reading` | 拆书、书源、榜单和阅读器 |
+| `appearance`、`foundation` | 纸张、字体、通用组件和本机存储 |
+
+在 `android` 下运行 `./gradlew :app:testDebugUnitTest :app:lintDebug`。更多说明见[构建与验证](GUIDE.md#构建与验证)、[DSH 运行包](android/harness/README.md)和[轻量引擎](android/engine/README.md)。修改桥接脚本后，用 `python runtime/prepare.py` 同步应用资源。
+
+</details>
+
+## 致谢与授权
+
+- 图标使用 [Lucide](android/app/src/main/assets/lucide-license.txt)，内置宋体见 [Noto Serif SC 授权](android/app/src/main/assets/NotoSerifSC-OFL-1.1.txt)。
+- 精修功能的手机指引改编自 [novel-anti-ai-polish](https://github.com/mahaonanStart/novel-anti-ai-polish)，Copyright (c) 2026 [墨灵团队（InkSpire Team）](https://inkspires.cn)。该技能[仅限非商业使用](android/app/src/main/assets/inkspire-license.txt)，商业集成需另获书面许可。
