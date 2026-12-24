@@ -40,10 +40,35 @@ class BookMemoryTest {
             assertFalse("已包扎" in b.agentInput(route, "", prompt))
             assertTrue(b.laterMemoryIds(prompt).isEmpty())
         }
-        assertEquals(b.chapters.drop(1).map { it.id }, b.laterMemoryIds("继续写"))
+        for (request in listOf("继续写", "继续！", "再来一段", "接上文，往后写", "接下来写一段", "继续。")) {
+            assertEquals(request, b.chapters.drop(1).map { it.id }, b.laterMemoryIds(request))
+            assertTrue("已包扎" in b.memoryForTurn(request)!!.full)
+        }
         assertFalse("已包扎" in book.removeChapter(book.chapters[1].id).wholeMemory("续写", 3000))
         val changed = book.copy(chapters = book.chapters.map { it.copy(body = "改后内容") })
         assertEquals("", changed.wholeMemory("续写", 3000))
+    }
+
+    @Test
+    fun reviewUsesOnlyTheLatestValidMemoriesAndDoesNotCountEmptyChapters() {
+        val changed = book.copy(chapters = book.chapters.mapIndexed { i, ch ->
+            if (i == 1) ch.copy(body = "旧码头的钟声响起。") else ch
+        })
+        val check = changed.sendReview("继续！", 65536)
+        assertEquals(MemoryCoverage(1, 2), check.coverage)
+        assertFalse(check.later)
+        assertTrue(check.needsConfirmation)
+        val edited = changed.chapters[1]
+        val updated = Library(listOf(changed)).withMemory(changed.id, edited, parseMemory(sampleDelta, edited.body))
+        val ready = changed.withLatestMemories(updated)
+        val fresh = ready.sendReview("再来一段", 65536)
+        assertEquals(updated.book, fresh.snapshot)
+        assertNotEquals(check.snapshot, fresh.snapshot)
+        assertEquals(MemoryCoverage(2, 2), fresh.coverage)
+        assertTrue(fresh.later && fresh.needsConfirmation)
+        assertEquals(0, fresh.batches)
+        assertFalse(ready.sendReview("点评本章", 65536).needsConfirmation)
+        assertFalse(ready.copy(current = 2).sendReview("续写", 65536).needsConfirmation)
     }
 
     @Test

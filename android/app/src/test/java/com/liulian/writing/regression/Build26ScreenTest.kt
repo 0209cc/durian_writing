@@ -176,6 +176,12 @@ class Build26ScreenTest {
             awaitReader()
             ready("渡口")
             leaf.performTouchInput { click(centerRight - androidx.compose.ui.geometry.Offset(40f, 0f)) }
+            onNodeWithText("书籍目录").assertIsDisplayed()
+            runOnIdle { check(session.reader.chapter?.title == "渡口") }
+            onNodeWithText("继续阅读").performClick()
+            ready("渡口")
+            leaf.performTouchInput { click() }
+            onNode(hasText("钟声") and hasAnyAncestor(isDialog())).performClick()
             waitForIdle()
             awaitReader()
             ready("钟声")
@@ -184,6 +190,13 @@ class Build26ScreenTest {
             waitForIdle()
             val saved = runOnIdle { session.reader.anchor.also { check(it > 0) } }
             onNodeWithText("2/2").assertIsDisplayed()
+            leaf.performTouchInput { click() }
+            onNodeWithContentDescription("当前章节").assertExists()
+            onNodeWithText("继续阅读").performClick()
+            onNodeWithText("换书源").performClick()
+            onNodeWithText("确认换源").assertIsNotEnabled()
+            onNodeWithText("取消").performClick()
+            runOnIdle { check(session.reader.anchor == saved && session.reader.entry?.hit == hit) }
             onNodeWithText("雾江夜行").performTouchInput { click() }
             onNodeWithText("阅读第 2 章").performClick()
             awaitReader()
@@ -195,6 +208,47 @@ class Build26ScreenTest {
             onNodeWithText("拆解本章").performClick()
             awaitReader()
             runOnIdle { check(session.from == "2" && session.to == "2" && session.offset == 1) }
+        }
+
+    @Test
+    fun localReaderOnlySwitchesAfterAuthorAndExplicitChoice() =
+        with(compose) {
+            val local = workshop().book
+            onNodeWithText("AI 拆书").performClick()
+            val session = runOnIdle { ViewModelProvider(activity)[StudySession::class.java] }
+            waitUntil(15000) { session.reader.ready }
+            val source = StudySource(
+                "江南书屋", "https://river.example", "/find?q={{key}}", ".book", "a@text", "", "a@href",
+                ".toc a", "text", "href", "#body",
+            )
+            runOnIdle {
+                session.catalog.commit(activity, listOf(source), source)
+                session.results = listOf(StudyHit(source, source.url + "/novel", local.title, "远帆"))
+                session.reader.store = OnlineStore(File(activity.cacheDir, "local-switch")) { url, _ ->
+                    if (url.encodedPath == "/novel") "<div class=toc><a href='/a'>渡口</a></div>"
+                    else "<main id=body>在线版本的渡口，长风穿过河面。</main>"
+                }
+                session.select(local)
+            }
+            onNodeWithText("阅读本地书").performScrollTo().performClick()
+            waitUntil(15000) { onAllNodesWithTag("reading-leaf").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithTag("reading-leaf").performTouchInput { click() }
+            onNode(hasText("渡口") and hasAnyAncestor(isDialog())).performClick()
+            waitUntil(15000) { onAllNodesWithText("北有松岭", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("换书源").performClick()
+            onNodeWithText("确认换源").assertIsNotEnabled()
+            onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("远帆")
+            onNodeWithText("确认换源").assertIsNotEnabled()
+            onNodeWithText("江南书屋").performScrollTo().performClick()
+            runOnIdle { check(session.reader.entry == null && session.target === local) }
+            onNodeWithText("确认换源").performClick()
+            waitUntil(15000) { onAllNodesWithText("在线版本的渡口", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText(local.title).performClick()
+            runOnIdle { activity.onBackPressedDispatcher.onBackPressed() }
+            onNodeWithText("阅读本地书").performScrollTo().performClick()
+            waitUntil(15000) { onAllNodesWithText("北有松岭", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("拆解本章").performClick()
+            runOnIdle { check(session.target === local && local.current == 0 && session.from == "2" && session.to == "2") }
         }
 
     @Test

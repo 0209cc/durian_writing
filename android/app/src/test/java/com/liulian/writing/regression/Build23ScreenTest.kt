@@ -43,8 +43,23 @@ class Build23ScreenTest {
             onNodeWithText("上官 · 女 · 4 字").assertIsDisplayed()
             onNodeWithText("换一批").performClick()
             onNodeWithText("上官 · 女 · 4 字").assertIsDisplayed()
-            onNodeWithText("现代姓名").performClick()
-            onNodeWithText("自定义").assertIsDisplayed()
+            for (preset in listOf(NameStyle.Modern, NameStyle.AncientWoman, NameStyle.Compound)) {
+                onNodeWithText(preset.label).performClick()
+                onNodeWithText("自定义").performClick()
+                onNodeWithText(preset.gender).assertIsSelected()
+                onNodeWithText("${preset.defaultLength} 字").assertIsSelected()
+                val surname = if (preset == NameStyle.Compound) "欧阳" else "林"
+                onNode(hasSetTextAction() and hasText("姓氏")).performTextInput(surname)
+                onNodeWithText("生成名字").performClick()
+                onNodeWithText("$surname · ${preset.gender} · ${preset.defaultLength} 字").assertIsDisplayed()
+                onNodeWithText(preset.label).assertIsSelected()
+                if (preset == NameStyle.Modern) onAllNodesWithText("现代", substring = true).assertCountEquals(7)
+            }
+            onNodeWithText("随机功法").performClick()
+            onNodeWithText("自定义").performClick()
+            onNode(hasSetTextAction() and hasText("名称前缀")).performTextInput("沧澜")
+            onNodeWithText("生成灵感").performClick()
+            onAllNodesWithText("沧澜", substring = true).assertCountEquals(7)
             Unit
         }
 
@@ -52,6 +67,7 @@ class Build23ScreenTest {
     fun revisitStudyWithoutNetwork() =
         with(compose) {
             val vm = home()
+            activity.getSharedPreferences("study-sources", 0).edit().putInt("selected", 1).commit()
             val text =
                 StudyTopic.entries.joinToString("\n") {
                     "【${it.title}】\n她能听出水下的钟声，却只能判断方向。每次靠近钟楼，她都要放弃一条回岸的路。\n证据：目录 1 · 雾里辨钟，船离开了最后一座浮标。\n借鉴：让能力解决眼前的问题，同时增加下一步的代价。"

@@ -70,6 +70,28 @@ class InspirationTest {
     }
 
     @Test
+    fun customNamesRespectPresetEraGenderAndUnicodeLength() {
+        for (style in NameStyle.entries) {
+            for (surname in listOf("", "林", "𠮷", "上官")) for (size in 2..4) {
+                val count = surname.codePointCount(0, surname.length)
+                val allowed = if (style == NameStyle.Compound) size >= 3 && count != 1 else size > count
+                assertEquals(allowed, style.accepts(surname, size))
+                if (!allowed) continue
+                for (gender in listOf("不限", "男", "女")) {
+                    val batch = customNames(gender, size, surname, Random(39), style)
+                    assertEquals(6, batch.distinctBy { it.title }.size)
+                    for (item in batch) {
+                        assertEquals(size, item.title.codePointCount(0, item.title.length))
+                        assertTrue(item.title.startsWith(surname))
+                        assertTrue(gender == "不限" || item.gender == gender)
+                        assertTrue(item.detail.startsWith(if (style == NameStyle.Modern) "现代" else "古风"))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun eachGenreCanGiveTheSameOpeningDifferentTurns() {
         val kind = InspirationKind.Hook
         val otherGenres = mutableSetOf<String>()

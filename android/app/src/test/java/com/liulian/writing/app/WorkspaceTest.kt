@@ -140,7 +140,7 @@ class WorkspaceTest {
         with(compose) {
             home()
             onNodeWithText("我的").performClick()
-            onNodeWithText("素材库").performScrollTo().performClick()
+            onNodeWithText("素材库").performClick()
             onNodeWithContentDescription("添加素材").performClick()
             onNodeWithText("新建文字素材").performClick()
             onNode(hasText("素材标题") and hasSetTextAction()).performTextInput("灯塔")
@@ -185,7 +185,7 @@ class WorkspaceTest {
             onNodeWithContentDescription("语音输入").assertIsDisplayed()
             onNodeWithContentDescription("更多创作工具").performClick()
             val a = onNodeWithText("添加附件").fetchSemanticsNode().boundsInRoot
-            val b = onNodeWithText("素材库").fetchSemanticsNode().boundsInRoot
+            val b = onNode(hasText("素材库") and hasAnyAncestor(isDialog())).fetchSemanticsNode().boundsInRoot
             assertTrue(a.top == b.top && a.right <= b.left)
             onNodeWithText("作品书架").assertDoesNotExist()
             onNodeWithText("本轮上下文").performClick()

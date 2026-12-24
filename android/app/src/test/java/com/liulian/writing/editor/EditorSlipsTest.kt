@@ -133,6 +133,39 @@ class EditorSlipsTest {
         }
 
     @Test
+    fun chapterMemoSharesTheSlipAndMaterialsWithoutTouchingBody() =
+        with(compose) {
+            val vm = start()
+            onNodeWithText("便签").performClick()
+            onNodeWithContentDescription("便签内容").performTextInput("雨停之前让船靠岸")
+            onNodeWithText("灵感便签").performClick()
+            onNodeWithContentDescription("便签标题").performTextInput("渡口的伏笔")
+            onNodeWithContentDescription("勾选框").performClick()
+            onNodeWithText("预览").performClick()
+            onNodeWithText("雨停之前让船靠岸").performClick()
+            onNodeWithText("编辑").performClick()
+            onNodeWithContentDescription("便签内容").assertTextContains("☑ 雨停之前让船靠岸")
+            onNodeWithContentDescription("撤销便签内容").performClick()
+            onNodeWithContentDescription("便签内容").assertTextContains("☐ 雨停之前让船靠岸")
+            onNodeWithContentDescription("重做便签内容").performClick()
+            onNodeWithContentDescription("便签内容").performTextReplacement("## 节奏\n1. 雾起，渡口只剩一盏灯\n2. 船夫认出了旧伞\n\n☑ 雨停之前让船靠岸\n☐ 核对第三章的时间线\n\n> 是谁在等最后一班船？")
+            onNodeWithContentDescription("字体颜色").performClick()
+            onNodeWithText("松绿").performClick()
+            runOnIdle { assertEquals(2, vm.book.chapter.memoInk) }
+            shot("memo-edit")
+            onNodeWithText("预览").performClick()
+            shot("memo-preview")
+            onNodeWithContentDescription("返回").performClick()
+            onNodeWithText("渡口的伏笔").assertIsDisplayed()
+            onNodeWithContentDescription("便签内容").assertTextContains("☑ 雨停之前让船靠岸", substring = true)
+            runOnIdle {
+                assertEquals("渡口的伏笔", vm.book.chapter.memoTitle)
+                assertTrue(vm.book.chapter.body.isEmpty())
+                assertTrue(vm.library.daily.isEmpty())
+            }
+        }
+
+    @Test
     fun pullDownSwitchResizeAndUnpinWithoutEditingBody() =
         with(compose) {
             val vm = start()

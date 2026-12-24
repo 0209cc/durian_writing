@@ -53,6 +53,14 @@ class SourceSampleTest {
         val result = batch(emptyList())
         println("${result.summary} ${result.skipped.groupingBy { it.substringAfterLast('：') }.eachCount()}")
         println("仅搜索：${result.additions.count { it.searchOnly }}")
+        for (source in result.additions.filter { it.searchOnly }) {
+            with(source) {
+                assertTrue(listOf(toc, chapterName, chapterLink, content, tocUrl, nextTocUrl, nextContentUrl,
+                    detailCover, detailIntro).all { it.isEmpty() })
+                assertTrue(listOf(list, name, link).all { it.isNotBlank() })
+                assertTrue(request("山海").url.isHttps)
+            }
+        }
         assertTrue(result.additions.isNotEmpty())
         val examples = result.additions.associateBy { it.label }
         if (examples.containsKey("酷我小说")) {
@@ -62,7 +70,9 @@ class SourceSampleTest {
         }
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         SourceCatalog().commit(context, result.additions, null)
-        assertEquals(result.additions, SourceCatalog().apply { load(context) }.sources)
+        val restored = SourceCatalog().apply { load(context) }.sources
+        assertEquals(result.additions.size, restored.size)
+        result.additions.forEachIndexed { index, source -> assertEquals("书源 $index", source, restored[index]) }
         val repeated = batch(result.additions)
         assertTrue(repeated.additions.isEmpty())
         assertEquals(result.additions.size + result.duplicates, repeated.duplicates)

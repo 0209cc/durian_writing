@@ -91,6 +91,99 @@ class SourceImportTest {
     }
 
     @Test
+    fun fallbackLinkIsCanonicalBeforeTheFirstSearch() {
+        val row = src.copy(link = "//div[unknown()]/@href||a.0@href", content = "@js:unsupported()" ).json()
+        val imported = readSourceBatch(row.toString(), emptyList()).additions.single()
+        assertTrue(imported.searchOnly)
+        assertEquals("tag.a.0@href", imported.link)
+        assertEquals(imported, parseStudySources(imported.json().toString()).single())
+        val html = "<div class=item><h3><a href='/1'>雨夜</a></h3><a href='/2'>作者</a></div>"
+        assertEquals(src.url + "/1", imported.hits(html, src.url).single().url)
+    }
+
+    @Test
+    fun brokenReadingGroupsCannotDiscardOrPolluteSearch() {
+        for (key in listOf("ruleBookInfo", "ruleToc", "ruleContent")) {
+            val json = src.copy(detailIntro = "#extra@text", detailCover = "img@src", enabled = false).json()
+                .put(key, "{bad json")
+            val imported = readSourceBatch(json.toString(), emptyList()).additions.single()
+            assertTrue(imported.searchOnly)
+            assertFalse(imported.enabled)
+            assertEquals(listOf("", "", "", "", "", "", "", "", ""), with(imported) {
+                listOf(toc, chapterName, chapterLink, content, tocUrl, nextTocUrl, nextContentUrl, detailIntro, detailCover)
+            })
+            assertEquals(imported, parseStudySources(imported.json().toString()).single())
+        }
+    }
+
+    @Test
+    fun onlyKeepStaticSearchPathsAndRemovePostProcessing() {
+        val row = src.copy(
+            list = ".item||//div[unknown()]",
+            name = "h3@text@js:result.replace(/secret/, '')",
+            author = "@js:secret()",
+            link = "a@href##^##https://other.example",
+            content = "@js:secret()",
+            detailIntro = "#extra@text",
+            intro = "p@text",
+            search = """{{cookie.removeCookie(source.getKey())}} /find?q={{key}},{"headers":{"Cookie":"secret"},"webView":true}""",
+        ).json()
+        val imported = readSourceBatch(row.toString(), emptyList()).additions.single()
+        assertTrue(imported.searchOnly)
+        assertFalse(imported.json().toString().contains("secret"))
+        assertEquals("", imported.detailIntro)
+        assertEquals("", imported.author)
+        assertEquals("书", imported.request("书").url.queryParameter("q"))
+        val hit = imported.hits("<div class=item><h3>夜航</h3><a href=/a></a><p>秋天</p></div>", src.url).single()
+        assertEquals("夜航", hit.title)
+        assertEquals("秋天", hit.intro)
+        assertEquals("${src.url}/a", hit.url)
+    }
+
+    @Test
+    fun staticJsonSlotsAndPageOffsetsUseOnlySourceData() {
+        val json = src.copy(
+            list = "data.books", name = "title", author = "writer", link = "${src.url}/book/{$.id}",
+            search = "/find?q={{key}}&start={{(page-1)*20}}&p={{page-1}}", content = "",
+        ).json()
+        val imported = readSourceBatch(json.toString(), emptyList()).additions.single()
+        assertTrue(imported.searchOnly)
+        assertTrue(imported.hasSearchPage)
+        assertEquals("40", imported.request("书", 3).url.queryParameter("start"))
+        assertEquals("2", imported.request("书", 3).url.queryParameter("p"))
+        val hits = imported.hits("""{"data":{"books":[{"title":"山","id":"a/b","writer":"月"},{"title":"无链接"}]}}""", src.url)
+        assertEquals("${src.url}/book/a%2Fb", hits.single().url)
+        assertEquals("月", hits.single().detail)
+    }
+
+    @Test
+    fun limitedXPathAndMatchingLinkAliasReadRealAttributes() {
+        val sample = "<ul class='books small'><li><a href='/novel/1'>秋雨</a></li></ul>"
+        for (row in listOf(
+            src.copy(list = "//ul[contains(@class,'books')]/li", name = "//a/text()", link = "//a/@href"),
+            src.copy(list = "li", name = """a@text@put:{u:"a.0@href"}""", link = "@get:{u}"),
+        )) {
+            val source = readSourceBatch(row.json().toString(), emptyList()).additions.single()
+            val hit = source.hits(sample, source.url).single()
+            assertEquals("秋雨", hit.title)
+            assertEquals("${src.url}/novel/1", hit.url)
+        }
+    }
+
+    @Test
+    fun rejectMissingOrDynamicSearchEssentials() {
+        for (bad in listOf(
+            src.copy(search = "/find?q={{dynamic(key)}}"), src.copy(search = "@js:makeUrl(key)"),
+            src.copy(list = "@js:makeList(result)"), src.copy(name = "@js:makeTitle()"),
+            src.copy(link = "$.id@js:makeLink(result)"), src.copy(link = "https://other.example/b/{{$.id}}"),
+            src.copy(link = "/fixed"), src.copy(link = ""), src.copy(search = "https://other.example/?q={{key}}"),
+        )) {
+            val result = readSourceBatch(bad.json().toString(), emptyList())
+            assertEquals(bad.toString(), 1, result.skipped.size)
+        }
+    }
+
+    @Test
     fun addressesAreNotArbitraryIntents() {
         assertEquals(SOURCE_EXAMPLE, sourceAddress(" $SOURCE_EXAMPLE\n").toString())
         for (value in

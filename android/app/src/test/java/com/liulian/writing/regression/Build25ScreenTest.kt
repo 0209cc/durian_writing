@@ -74,7 +74,7 @@ class Build25ScreenTest {
             waitUntil(10000) { onAllNodesWithText("山川").fetchSemanticsNodes().isNotEmpty() }
             onNodeWithText("新增 1 个，重复 1 个，不兼容 1 个").assertIsDisplayed()
             onNodeWithText("查看跳过原因").performClick()
-            onNodeWithText("示例站点：不执行书源脚本").assertIsDisplayed()
+            onNodeWithText("示例站点：搜索地址需要动态生成").assertIsDisplayed()
             captureScreen("source-manager")
             onNodeWithContentDescription("返回").performClick()
             onNodeWithText("山川").assertIsDisplayed()

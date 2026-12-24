@@ -163,6 +163,68 @@ class OnlineBooksTest {
         assertEquals(1, calls)
     }
 
+    private val other = hit.copy(source = source.copy(label = "江南", url = "https://other.example"), url = "https://other.example/novel")
+
+    @Test
+    fun sourceIdentityRequiresKnownAuthorAndDifferentReadableSite() {
+        val volume = ReadingVolume(OnlineEntry(hit, listOf("第一章 风", "第二章 雨"), 1))
+        assertTrue(volume.accepts(other.copy(title = "《夜 航》", detail = "作者：小舟"), ""))
+        assertFalse(volume.accepts(other.copy(title = "夜航续"), ""))
+        assertFalse(volume.accepts(other.copy(detail = "小船"), "小船"))
+        assertFalse(volume.accepts(other.copy(detail = ""), ""))
+        assertFalse(volume.accepts(hit.copy(url = hit.url + "2"), ""))
+        assertFalse(volume.accepts(other.copy(url = hit.url), ""))
+        assertFalse(volume.accepts(other.copy(source = other.source.copy(searchOnly = true)), ""))
+        assertFalse(volume.accepts(other.copy(source = other.source.copy(enabled = false)), ""))
+        val local = ReadingVolume(Book(title = "夜航"), 0)
+        assertFalse(local.accepts(other, ""))
+        assertFalse(local.accepts(other.copy(detail = "未知"), "未知"))
+        assertTrue(local.accepts(other, "小舟"))
+        assertEquals(2, volume.matchChapter(listOf("序言", "第1章 风", "第2章 雨")))
+        assertEquals(0, volume.matchChapter(listOf("新目录")))
+        assertThrows(StudyError::class.java) { volume.matchChapter(emptyList()) }
+    }
+
+    @Test
+    fun switchingStagesNewBookAndPreservesIndependentOfflineCopies() = runBlocking {
+        val root = tmp.newFolder()
+        var broken = true
+        val store = OnlineStore(root) { url, _ ->
+            when {
+                url.host == "books.example" && url.encodedPath == "/novel" -> toc("a", "b")
+                url.host == "books.example" -> body("原文".repeat(300))
+                url.encodedPath == "/novel" -> toc("intro", "a", "b")
+                broken -> throw StudyError("正文暂时不可用")
+                else -> body("新版".repeat(300))
+            }
+        }
+        val old = store.progress(store.download(store.add(hit)) {}, 1, 213)
+        val volume = ReadingVolume(old)
+        try {
+            store.switchSource(volume, "", other, 213)
+            fail("坏书源不应切换成功")
+        } catch (_: StudyError) {}
+        assertEquals(listOf(old), store.list())
+        broken = false
+        val page = store.switchSource(volume, "", other, 213)
+        assertEquals(2, page.entry.position)
+        assertEquals(213, page.entry.anchor)
+        assertEquals("新版".repeat(300), page.chapter.body)
+        val offline = OnlineStore(root) { _, _ -> error("离线时不应再发请求") }
+        assertEquals(setOf(old, page.entry), offline.list().toSet())
+        assertEquals("原文".repeat(300), offline.read(old, 1).body)
+        assertEquals("新版".repeat(300), offline.read(page.entry, 2).body)
+        try {
+            offline.switchSource(volume, "", other.copy(source = other.source.copy(content = "#different")), 76)
+            fail("同一链接换了规则，不应误用旧缓存")
+        } catch (_: StudyError) {}
+        assertEquals(setOf(old, page.entry), offline.list().toSet())
+        val back = offline.switchSource(ReadingVolume(page.entry), "", hit, 106)
+        assertEquals(1, back.entry.position)
+        assertEquals(106, back.entry.anchor)
+        assertEquals("原文".repeat(300), back.chapter.body)
+    }
+
     @Test
     fun analysisRetainsOriginalNumbersForOnlineSelection() {
         val sample =

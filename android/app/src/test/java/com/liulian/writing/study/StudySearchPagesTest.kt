@@ -55,9 +55,16 @@ class StudySearchPagesTest {
 
     @Test
     fun rejectsPrivateOrDynamicOptionsAndRevalidatesEachPageOrigin() {
+        val offset = first.copy(search = "/s?q={{key}}&p={{page+1}}")
+        assertTrue(offset.hasSearchPage)
+        assertEquals("2", offset.request("书").url.queryParameter("p"))
+        assertEquals("2147483648", offset.request("书", Int.MAX_VALUE).url.queryParameter("p"))
         val paths =
             listOf(
-                "/s?q={{key}}&p={{page+1}}",
+                "/s?q={{key}}&p={{page+1+1}}",
+                "/s?q={{key}}&p={{page+dynamic()}}",
+                "/s?q={{key}}&p={{(page-1)*10000}}",
+                "/s?q={{key}}&p={{page+1}}&next={{unknown}}",
                 "/s?q={{key}}&cookie=secret",
                 "/s?q={{key}}<js>bad</js>",
                 """/s?q={{key}},{"headers":{"Authorization":"secret"}}""",
