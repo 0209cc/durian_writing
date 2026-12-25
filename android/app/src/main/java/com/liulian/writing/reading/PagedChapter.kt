@@ -32,9 +32,19 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlinx.coroutines.*
 
+/** 翻页只依赖阅读位置；书稿预览不创建拆书会话，也不写在线书架。 */
+internal interface PageNavigation {
+    val anchor: Int
+    val feedback: String get() = ""
+    val webFace: android.graphics.Typeface? get() = null
+    fun turn(volume: ReadingVolume, index: Int, last: Boolean = false)
+    fun markPage(volume: ReadingVolume, offset: Int)
+    fun exitPage()
+}
+
 @Composable
 internal fun PagedChapter(
-    reader: StudyReader,
+    reader: PageNavigation,
     book: ReadingVolume,
     chapter: Chapter,
     enabled: Boolean,
@@ -56,12 +66,12 @@ internal fun PagedChapter(
     // 屏幕可用高度变化会重新分页，但不应把用户正在选的目录或书源一起关掉。
     var sources by rememberSaveable { mutableStateOf(false) }
     var directory by rememberSaveable { mutableStateOf(false) }
-    if (sources) ReadingSourcePicker(reader, book, enabled) { sources = false }
+    if (sources && reader is StudyReader) ReadingSourcePicker(reader, book, enabled) { sources = false }
     if (directory) ReadingDirectory(book, { directory = false }) { index ->
         directory = false
         if (index != book.position) reader.turn(book, index)
     }
-    val pickSource = { sources = true }
+    val pickSource = { if (reader is StudyReader) sources = true else directory = true }
     // 换章时保留旧页，目标正文排好后才接着翻，避免「空纸 → 原页 → 正在排版」的闪动。
     key(metrics.copy(webFace = null)) {
         var leaves by remember { mutableStateOf<ReadingLeaves?>(null) }
@@ -95,7 +105,7 @@ internal fun PagedChapter(
 @Composable
 private fun ReaderSheet(
     modifier: Modifier,
-    reader: StudyReader,
+    reader: PageNavigation,
     book: ReadingVolume,
     enabled: Boolean,
     measure: (IntSize) -> Unit,
@@ -111,7 +121,9 @@ private fun ReaderSheet(
         Row(Modifier.fillMaxWidth().then(gutter), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f)
-                    .clickable(interactionSource = null, indication = null, onClickLabel = if (enabled) "返回目录" else "取消读取") { reader.exitPage() }
+                    .clickable(interactionSource = null, indication = null, onClickLabel =
+                        if (reader !is StudyReader) "关闭预览" else if (enabled) "返回目录" else "取消读取"
+                    ) { reader.exitPage() }
                     .heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -124,9 +136,15 @@ private fun ReaderSheet(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            TextButton(pickSource, enabled = enabled) { Text("换书源", fontSize = 14.sp) }
-            TextButton({ if (enabled) reader.analyzeChapter(book) else reader.exitPage() }) {
-                Text(if (enabled) "拆解本章" else "取消", color = secondary, fontSize = 14.sp)
+            if (reader is StudyReader) {
+                TextButton(pickSource, enabled = enabled) { Text("换书源", fontSize = 14.sp) }
+                TextButton({ if (enabled) reader.analyzeChapter(book) else reader.exitPage() }) {
+                    Text(if (enabled) "拆解本章" else "取消", color = secondary, fontSize = 14.sp)
+                }
+            } else {
+                Text("只读预览", style = MaterialTheme.typography.labelMedium, color = secondary)
+                IconButton(pickSource, enabled = enabled) { Icon(InkIcon.List, "打开目录", tint = secondary) }
+                IconButton(reader::exitPage) { Icon(InkIcon.X, "关闭预览", tint = secondary) }
             }
         }
         // 点击区域包含纸张留白，分页仍按扣除页边距后的正文宽度计算。
@@ -188,7 +206,7 @@ private fun ReaderFooter(chapter: Int, total: Int, ink: Color, modifier: Modifie
 @Composable
 private fun TurningLeaf(
     layout: ReadingLeaves,
-    reader: StudyReader,
+    reader: PageNavigation,
     book: ReadingVolume,
     enabled: Boolean,
     notify: (String) -> Unit,

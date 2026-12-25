@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -21,6 +22,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 
 private val sections = listOf("设定", "架构", "蓝图", "人物", "伏笔", "知识库")
 private val guides =
@@ -32,15 +35,25 @@ private val guides =
 
 @Composable
 internal fun BookDetail(title: String, book: Book, close: () -> Unit, body: @Composable () -> Unit) {
-    Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
-            BoxWithConstraints(Modifier.safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
-                val offset = if (title in listOf("作品设定", "章节蓝图", "知识库")) maxHeight * .05f else 0.dp
+    Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val view = LocalView.current
+        val night = LocalMist.current.night
+        LaunchedEffect(view, night) {
+            val window = (view.parent as? DialogWindowProvider)?.window ?: return@LaunchedEffect
+            if (android.os.Build.VERSION.SDK_INT < 35) {
+                @Suppress("DEPRECATION")
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+            }
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !night
+        }
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            ThemePaper()
+            Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
                 Column(
                     Modifier.widthIn(max = 760.dp)
                         .fillMaxSize()
                         .padding(horizontal = 16.dp)
-                        .padding(top = 8.dp + offset)
+                        .padding(top = 8.dp)
                 ) {
                     PaperHeader(actions = { MistIcon(InkIcon.X, "关闭$title", click = close) }) {
                         Column(

@@ -15,16 +15,18 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.dp
 import kotlin.random.Random
 
-/** 笔触不动而只改变露出的范围并且在耗时未知时不显示百分比 */
+/** 实色表示已完成的部分；等待下一批时，淡墨在余下的笔画上移动，不虚增进度。 */
 @Composable
 internal fun InkProgress(
     modifier: Modifier = Modifier,
     progress: (() -> Float)? = null,
     color: Color = MaterialTheme.colorScheme.primary,
+    active: Boolean = false,
 ) {
     val fraction = progress?.invoke()?.coerceIn(0f, 1f)
+    val filled = if (active && fraction != null) animateFloatAsState(fraction, tween(380), label = "已完成批次") else null
     val phase =
-        if (fraction == null)
+        if (fraction == null || active && fraction < 1f)
             rememberInfiniteTransition(label = "运笔")
                 .animateFloat(
                     initialValue = 0f,
@@ -56,11 +58,15 @@ internal fun InkProgress(
                 }
             onDrawBehind {
                 drawPath(wash, color.copy(alpha = .2f))
-                val start = (phase?.value ?: 0f) * .64f * w
-                val end = fraction?.let { it * w } ?: (start + w * .36f)
+                val start = if (fraction == null) checkNotNull(phase).value * .64f * w else 0f
+                val end = (filled?.value ?: fraction)?.let { it * w } ?: (start + w * .36f)
                 clipRect(left = start, right = end) {
                     drawPath(wash, color.copy(alpha = .87f))
                     hairs.forEach { (a, b) -> drawLine(color.copy(.46f), a, b, .48.dp.toPx()) }
+                }
+                if (fraction != null && phase != null) {
+                    val tip = end + phase.value * (w - end) * .8f
+                    clipRect(left = tip, right = tip + (w - end) * .2f) { drawPath(wash, color.copy(.45f)) }
                 }
             }
         }

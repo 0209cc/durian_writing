@@ -6,6 +6,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextDecoration
@@ -122,36 +124,37 @@ private fun inlineReply(text: String, c: ColorScheme, codeFont: FontFamily) = bu
 }
 
 @Composable
-internal fun RichReply(source: String, incomplete: Boolean) {
+internal fun RichReply(source: String, incomplete: Boolean, study: Boolean = false) {
     val c = MaterialTheme.colorScheme
     val ink = if (incomplete) c.onSurfaceVariant else c.onSurface
     val codeFont = CodeFont
     val parts = remember(source) { replyParts(source) }
     val base = MaterialTheme.typography.bodyLarge.copy(lineHeight = 27.sp, color = ink)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = if (study) 0.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         parts.forEach { part ->
             val content =
                 remember(part, c, codeFont) {
-                    if (part.kind in listOf(ReplyKind.Code, ReplyKind.Table)) AnnotatedString("")
+                    if (part.kind in listOf(ReplyKind.Code, ReplyKind.Table) || study && part.kind == ReplyKind.Prose) AnnotatedString("")
                     else inlineReply(part.body, c, codeFont)
                 }
             when (part.kind) {
                 ReplyKind.Rule -> HorizontalDivider(Modifier.padding(vertical = 5.dp))
-                ReplyKind.Prose -> Text(content, style = base)
+                ReplyKind.Prose -> if (study) StudyProse(part.body) else Text(content, style = base)
                 ReplyKind.Heading ->
                     Text(
                         content,
-                        Modifier.padding(top = 6.dp),
+                        Modifier.padding(top = 6.dp).semantics { heading() },
                         style =
                             base.copy(
                                 fontWeight = FontWeight.Bold,
-                                fontSize =
-                                    when (part.label.length) {
+                                color = if (study) c.tertiary else ink,
+                                fontSize = if (study) (if (part.label.length <= 2) 18.sp else 16.sp)
+                                    else when (part.label.length) {
                                         1 -> 23.sp
                                         2 -> 20.sp
                                         else -> 18.sp
                                     },
-                                lineHeight = 30.sp,
+                                lineHeight = if (study) 26.sp else 30.sp,
                             ),
                     )
                 ReplyKind.ListItem ->

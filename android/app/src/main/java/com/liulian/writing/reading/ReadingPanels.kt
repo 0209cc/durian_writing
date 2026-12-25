@@ -25,8 +25,8 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun ReadingStatusBar() {
-    val window = LocalActivity.current?.window ?: return
     val view = LocalView.current
+    val window = (view.parent as? DialogWindowProvider)?.window ?: LocalActivity.current?.window ?: return
     DisposableEffect(window, view) {
         val bars = WindowCompat.getInsetsController(window, view)
         val status = WindowInsetsCompat.Type.statusBars()

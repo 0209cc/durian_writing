@@ -31,13 +31,13 @@ internal fun OnlineEntry.downloadLabel() =
     }
 
 // 在线参考书与写作书库分开存放以免把参考书当成可编辑的书稿
-internal class StudyReader(private val session: StudySession) {
+internal class StudyReader(private val session: StudySession) : PageNavigation {
     lateinit var store: OnlineStore
     var books by mutableStateOf(emptyList<OnlineEntry>())
     var entry by mutableStateOf<OnlineEntry?>(null)
     var chapter by mutableStateOf<Chapter?>(null)
-    var anchor by mutableIntStateOf(0)
-    var webFace by mutableStateOf<android.graphics.Typeface?>(null)
+    override var anchor by mutableIntStateOf(0)
+    override var webFace by mutableStateOf<android.graphics.Typeface?>(null)
         private set
 
     private var marking: Job? = null
@@ -64,7 +64,7 @@ internal class StudyReader(private val session: StudySession) {
         session.error = ""
     }
 
-    fun markPage(volume: ReadingVolume, offset: Int) {
+    override fun markPage(volume: ReadingVolume, offset: Int) {
         if (session.task != null || !isCurrent(volume)) return
         anchor = offset
         val book = volume.online
@@ -86,10 +86,10 @@ internal class StudyReader(private val session: StudySession) {
             }
     }
 
-    val feedback
+    override val feedback
         get() = session.status.ifBlank { session.error }
 
-    fun exitPage() {
+    override fun exitPage() {
         if (session.task != null) session.task?.cancel()
         else {
             leave()
@@ -159,7 +159,7 @@ internal class StudyReader(private val session: StudySession) {
         }
     }
 
-    fun turn(volume: ReadingVolume, index: Int, last: Boolean = false) {
+    override fun turn(volume: ReadingVolume, index: Int, last: Boolean) {
         if (session.task != null || !isCurrent(volume) || index !in volume.titles.indices) return
         if (volume.online != null) turn(volume.online, index, last)
         else showLocal(checkNotNull(volume.local), index, if (last) Int.MAX_VALUE else 0)

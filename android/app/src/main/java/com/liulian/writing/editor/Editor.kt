@@ -534,7 +534,7 @@ internal fun Editor(
                         },
                         close = close,
                     )
-                EditorPanel.Preview -> EditorPreview(book, size, input, close)
+                EditorPanel.Preview -> EditorPreview(book, close)
                 EditorPanel.Shortcuts -> EditorShortcuts(shortcuts, editShortcut, close)
                 EditorPanel.EditShortcut ->
                     ShortcutEditor(

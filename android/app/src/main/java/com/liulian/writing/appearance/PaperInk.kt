@@ -249,6 +249,7 @@ internal class Mist(val night: Boolean, tint: ColorScheme? = null) {
 private val dayMist = Mist(false)
 private val nightMist = Mist(true)
 internal val LocalMist = staticCompositionLocalOf { dayMist }
+private val LocalInkTheme = staticCompositionLocalOf { InkTheme.Paper }
 
 private fun Modifier.backdrop(m: Mist) = drawWithCache {
     val base = Brush.verticalGradient(listOf(m.top, m.bottom))
@@ -303,14 +304,21 @@ internal fun PaperInk(theme: InkTheme, content: @Composable () -> Unit) {
     val family = LocalWritingFont.current
     val typography = remember(family) { writingTypography(family) }
     MaterialTheme(colorScheme = colors, typography = typography, shapes = shapes) {
-        CompositionLocalProvider(LocalContentColor provides colors.onSurface, LocalMist provides mist) {
-            Box(Modifier.fillMaxSize().backdrop(mist), contentAlignment = Alignment.Center) {
-                PagePaper(PaperKind.Xuan)
-                // 画在全局纸面内层，编辑器和预览的自选纸张仍在它上面。
-                ThemeSketch(theme, Modifier.align(Alignment.TopEnd).padding(top = 42.dp).width(172.dp), alpha = .09f)
+        CompositionLocalProvider(LocalContentColor provides colors.onSurface, LocalMist provides mist, LocalInkTheme provides theme) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                ThemePaper()
                 content()
             }
         }
+    }
+}
+
+/** 全屏弹窗有自己的窗口，和主页共用同一张带底色、纸纹和题画的主题纸。 */
+@Composable
+internal fun ThemePaper() {
+    Box(Modifier.fillMaxSize().backdrop(LocalMist.current)) {
+        PagePaper(PaperKind.Xuan)
+        ThemeSketch(LocalInkTheme.current, Modifier.align(Alignment.TopEnd).padding(top = 42.dp).width(172.dp), alpha = .09f)
     }
 }
 

@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,6 +26,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -52,6 +54,8 @@ internal class StudySession : ViewModel() {
     var done by mutableIntStateOf(0)
     var status by mutableStateOf("")
     var task by mutableStateOf<Job?>(null)
+    var analyzing by mutableStateOf(false)
+        private set
     var report by mutableStateOf<Book?>(null)
     var exporting: Book? = null
     var sourceCredit = ""
@@ -78,8 +82,9 @@ internal class StudySession : ViewModel() {
         error = ""
     }
 
-    fun work(label: String, block: suspend () -> Unit) {
+    fun work(label: String, analysis: Boolean = false, block: suspend () -> Unit) {
         if (task != null) return
+        analyzing = analysis
         status = label
         error = ""
         val job =
@@ -89,7 +94,7 @@ internal class StudySession : ViewModel() {
                 } catch (_: CancellationException) {
                     error =
                         when {
-                            plan != null -> "已取消，已完成的批次仍可保存"
+                            analysis -> "已取消，已完成的批次仍可保存"
                             label == "正在准备整书下载" || label == "正在准备选章下载" -> "已暂停，已下载章节保留在在线书架"
                             else -> "已取消"
                         }
@@ -98,6 +103,7 @@ internal class StudySession : ViewModel() {
                 } catch (_: Exception) {
                     error = "操作失败，请检查网络、文件格式和读写权限后重试"
                 } finally {
+                    analyzing = false
                     status = ""
                     task = null
                 }
@@ -114,7 +120,7 @@ internal class StudySession : ViewModel() {
     fun start(next: StudyPlan, route: Route) {
         resetNotes()
         plan = next
-        work("准备分章研读") {
+        work("准备分章研读", analysis = true) {
             analyzeStudy(
                 next,
                 route,
@@ -245,13 +251,15 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
             plan != null || saved != null -> "拆书笔记"
             else -> "AI 拆书"
         }, leave)
-        if (busy) {
+        val analyzing = s.analyzing
+        if (analyzing && plan != null) {
+            StudyProgress(plan, s.done, s.status) { s.task?.cancel() }
+        } else if (busy) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(s.status, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 2)
                 TextButton({ s.task?.cancel() }) { Text("取消") }
             }
-            if (plan == null) InkProgress(Modifier.fillMaxWidth())
-            else InkProgress(progress = { s.done.toFloat() / plan.calls }, modifier = Modifier.fillMaxWidth())
+            InkProgress(Modifier.fillMaxWidth())
         }
         if (s.error.isNotBlank())
             Text(
@@ -270,7 +278,7 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
         key(book?.id, plan != null, s.tab) {
             var raw by rememberSaveable { mutableStateOf(false) }
             val live =
-                if (plan != null && !busy && s.done == plan.calls)
+                if (plan != null && !analyzing && s.done == plan.calls)
                     remember(plan, s.done) { StudyReport(plan.title, plan.scope, plan.calls, s.notes.toList()) }
                 else null
             val report = saved ?: live
@@ -344,11 +352,7 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
                         LineButton({ export(book) }, enabled = !busy) { Text("保存 TXT") }
                     }
                     if (showNotes)
-                        items(saved.notes.asReversed()) { note ->
-                            StudyTitle(note.label)
-                            StudyProse(note.body)
-                            HorizontalDivider()
-                        }
+                        items(saved.notes.asReversed()) { note -> StudyNote(note) }
                 } else if (plan == null) {
                     item {
                         Column(
@@ -461,7 +465,8 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
                         StudyCover(
                             book,
                             plan.title,
-                            "${plan.scope} · ${if (s.done == plan.calls) "已完成" else if (busy) "已处理" else "未完成"} ${s.done}/${plan.calls} 批",
+                            if (analyzing) plan.scope
+                            else "${plan.scope} · ${if (s.done == plan.calls) "已完成" else "未完成"} ${s.done}/${plan.calls} 批",
                         )
                         if (live != null) StudyReportView(live, raw, { raw = it }, vm::notify)
                         if (!busy && s.notes.isNotEmpty())
@@ -472,13 +477,10 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
                                 { export(s.reportBook()) },
                             )
                     }
-                    if (showNotes)
-                        items(s.notes.size) { index ->
-                            val note = s.notes[s.notes.lastIndex - index]
-                            StudyTitle(note.label)
-                            StudyProse(note.body)
-                            HorizontalDivider()
-                        }
+                    if (showNotes) {
+                        // 新批次插在前面时，让正在读旧笔记的人停在原处。
+                        items(s.notes.toList().asReversed(), key = { it.label }) { note -> StudyNote(note) }
+                    }
                 }
             }
         }
@@ -538,6 +540,54 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
             },
             dismissButton = { TextButton({ discard = false }) { Text("继续查看") } },
         )
+}
+
+@Composable
+private fun StudyProgress(plan: StudyPlan, done: Int, status: String, cancel: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val fraction = done.toFloat() / plan.calls
+    val stage = when {
+        done >= plan.calls -> "研读完成"
+        plan.scope == "番茄公开资料" -> "研读资料"
+        done < plan.parts.size -> "研读正文"
+        done + 1 == plan.calls -> "汇总笔记"
+        else -> "对照章节"
+    }
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("$stage · 已完成 $done/${plan.calls} 批", style = MaterialTheme.typography.titleSmall, color = colors.tertiary)
+                Text(
+                    studyLabel(status), style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(cancel) { Text("取消") }
+        }
+        InkProgress(Modifier.fillMaxWidth().padding(top = 4.dp), { fraction }, colors.tertiary, active = true)
+    }
+}
+
+// 批次标签含正文序号、目录序号和章名，后者可能已带章节编号。
+private val studyBatchLabel = Regex("""^(正文|资料) (\d+/\d+) · (\d+) · (.+)$""")
+
+private fun studyLabel(label: String): String {
+    val match = studyBatchLabel.matchEntire(label) ?: return label
+    val (_, _, index, title) = match.destructured
+    return if (title.headingSplit() != null) title else "目录 $index · $title"
+}
+
+@Composable
+private fun StudyNote(note: StudyPart) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        StudyCaption(if (studyBatchLabel.matches(note.label)) note.label.substringBefore(" · ") else "研读笔记")
+        StudyTitle(studyLabel(note.label))
+        SelectionContainer { RichReply(note.body, incomplete = false, study = true) }
+        FormRule(Modifier.padding(top = 8.dp))
+    }
 }
 
 @Composable

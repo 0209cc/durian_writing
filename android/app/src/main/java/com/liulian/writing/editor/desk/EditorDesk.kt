@@ -1,21 +1,19 @@
 package com.liulian.writing
 
 import android.content.Context
-import androidx.compose.foundation.background
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import org.json.JSONArray
@@ -96,100 +94,34 @@ internal fun EditorMore(
     }
 }
 
-// 分块排版以免遇到全书只有一章的导入稿时占用过多内存
-private data class PreviewBlock(val chapter: Int, val start: Int, val end: Int)
-
-private fun previewBlocks(book: Book) = buildList {
-    book.chapters.forEachIndexed { index, chapter ->
-        val text = chapter.body
-        var start = 0
-        do {
-            var end = minOf(start + 1200, text.length)
-            if (end < text.length) {
-                val paragraph = (end - 1 downTo start + 600).firstOrNull { text[it] == '\n' }
-                if (paragraph != null) end = paragraph + 1 else if (text[end - 1].isHighSurrogate()) end--
-            }
-            add(PreviewBlock(index, start, end))
-            start = end
-        } while (start < text.length)
-    }
-}
-
 /** 阅读时不切换正在写的章节也不移动光标 */
 @Composable
-internal fun EditorPreview(book: Book, size: Int, input: WritingInput, close: () -> Unit) {
-    val blocks = remember(book.chapters) { previewBlocks(book) }
-    val list =
-        rememberLazyListState(
-            initialFirstVisibleItemIndex = blocks.indexOfFirst { it.chapter == book.current }.coerceAtLeast(0)
-        )
-    Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+internal fun EditorPreview(book: Book, close: () -> Unit) {
+    val context = LocalContext.current
+    var previewIndex by rememberSaveable(book.id) { mutableIntStateOf(book.current) }
+    var previewOffset by rememberSaveable(book.id) { mutableIntStateOf(0) }
+    val exit by rememberUpdatedState(close)
+    val navigation = remember(book.id) {
+        object : PageNavigation {
+            override val anchor get() = previewOffset
+            override fun exitPage() = exit()
+            override fun turn(volume: ReadingVolume, index: Int, last: Boolean) {
+                if (index !in volume.titles.indices) return
+                previewOffset = if (last) Int.MAX_VALUE else 0
+                previewIndex = index
+            }
+            override fun markPage(volume: ReadingVolume, offset: Int) { previewOffset = offset }
+        }
+    }
+    val volume = remember(book, previewIndex) { ReadingVolume(book, previewIndex.coerceIn(book.chapters.indices)) }
+    val chapter = book.chapters[volume.position]
+    val page = remember(chapter) { if (chapter.body.isBlank()) chapter.copy(body = "（暂无正文）") else chapter }
+    Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        ReadingStatusBar()
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            PagePaper()
-            Column(Modifier.safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-                PaperHeader(
-                    Modifier.padding(8.dp),
-                    leading = {
-                        Text(
-                            "只读预览",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    actions = { EditorIcon(InkIcon.X, "关闭预览", click = close) },
-                ) {
-                    Text(
-                        book.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                HorizontalDivider()
-                LazyColumn(
-                    Modifier.widthIn(max = 700.dp).fillMaxSize(),
-                    state = list,
-                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
-                ) {
-                    items(blocks.size) { index ->
-                        val block = blocks[index]
-                        val item = book.chapters[block.chapter]
-                        val endOfChapter = block.end == item.body.length
-                        val text =
-                            remember(item.body, block, input) {
-                                if (item.body.isEmpty()) androidx.compose.ui.text.AnnotatedString("（暂无正文）")
-                                else
-                                    item.body
-                                        .substring(block.start, block.end)
-                                        .removeSuffix("\n")
-                                        .manuscriptText(
-                                            input.indent,
-                                            block.start == 0 || item.body[block.start - 1] == '\n',
-                                        )
-                                        .withParagraphSpacing(input)
-                                        .text
-                            }
-                        Column(Modifier.fillMaxWidth().padding(bottom = if (endOfChapter) 36.dp else 0.dp)) {
-                            if (block.start == 0)
-                                Text(
-                                    item.title.spacedHeading(),
-                                    Modifier.fillMaxWidth().padding(bottom = 16.dp),
-                                    fontFamily = LocalWritingFont.current,
-                                    textAlign = TextAlign.Left,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 24.sp,
-                                    lineHeight = 34.sp,
-                                )
-                            Text(
-                                text,
-                                fontFamily = LocalWritingFont.current,
-                                fontSize = size.sp,
-                                lineHeight = input.lineHeight(size),
-                                style = MaterialTheme.typography.bodyLarge.copy(lineHeightStyle = manuscriptLineStyle),
-                            )
-                        }
-                    }
-                }
+            if (LocalPaper.current?.kind == PaperKind.Xuan || LocalPaper.current == null) ThemePaper() else PagePaper()
+            PagedChapter(navigation, volume, page, enabled = true) {
+                Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
             }
         }
     }
