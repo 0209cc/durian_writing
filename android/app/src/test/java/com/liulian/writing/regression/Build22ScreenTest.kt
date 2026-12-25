@@ -133,6 +133,7 @@ class Build22ScreenTest {
             onNodeWithText("地图绘制").performClick()
             waitUntil(15000) { onAllNodesWithText("绘制第一幅地图").fetchSemanticsNodes().isNotEmpty() }
             onNodeWithText("绘制第一幅地图").performClick()
+            onNodeWithText("空白").performClick()
             onNode(hasSetTextAction() and hasText("图名")).performTextInput("云州水陆图")
             onNodeWithText("铺纸开绘").performClick()
             waitUntil(15000) { onAllNodesWithContentDescription("图纸与导出").fetchSemanticsNodes().isNotEmpty() }

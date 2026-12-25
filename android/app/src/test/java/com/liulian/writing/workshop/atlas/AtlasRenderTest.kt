@@ -13,6 +13,26 @@ import org.robolectric.annotation.GraphicsMode
 @Config(application = IsolatedWritingApp::class, sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AtlasRenderTest {
+    @Test
+    fun generatedLabelsAndCoastsAreSelectableAndExportAtPaperResolution() {
+        for (style in listOf(AtlasTemplate.Relief, AtlasTemplate.Realms)) {
+            val map = style.create(AtlasPaper.Landscape, 2026)
+            val renderer = AtlasRenderer()
+            val index = map.marks.indexOfFirst { it.tool == AtlasTool.Text }
+            assertEquals(index, renderer.hit(map, map.marks[index].center, 8f))
+            val land = map.marks.first { it.tool == AtlasTool.Land }
+            assertEquals(0, renderer.hit(map.copy(marks = listOf(land)), land.points.first(), 5f))
+            val file = java.io.File("build/screens/world-${style.name}.png")
+            file.parentFile!!.mkdirs()
+            file.outputStream().use { map.writePng(it) }
+            val bitmap = BitmapFactory.decodeFile(file.absolutePath)
+            assertEquals(map.paper.width, bitmap.width)
+            assertEquals(map.paper.height, bitmap.height)
+            assertNotEquals(map.background, bitmap.getPixel(map.marks[index].center.x.toInt(), map.marks[index].center.y.toInt()))
+            bitmap.recycle()
+        }
+    }
+
     private fun pngPixel(map: AtlasMap, x: Int, y: Int): Int {
         val bytes = ByteArrayOutputStream().also { map.writePng(it) }.toByteArray()
         val bitmap = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))

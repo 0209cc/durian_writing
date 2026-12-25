@@ -14,6 +14,36 @@ class AtlasTest {
     private val b = AtlasPoint(320.5f, 152.75f)
 
     @Test
+    fun worldTemplatesKeepEditableObjectsAcrossFormatsAndSave() {
+        val store = AtlasStore(temp.root, "山海")
+        for (paper in AtlasPaper.entries) {
+            assertTrue(AtlasTemplate.Blank.create(paper, 1).marks.isEmpty())
+            for (style in listOf(AtlasTemplate.Relief, AtlasTemplate.Realms)) {
+                val map = style.create(paper, 2026)
+                assertEquals(map.marks, style.create(paper, 2026).marks)
+                assertNotEquals(map.marks, style.create(paper, 42).marks)
+                assertTrue(map.marks.all { it.points.all { p -> p.inside(paper) } })
+                assertTrue(map.marks.count { it.tool == AtlasTool.Land } >= 5)
+                assertTrue(map.marks.count { it.tool == AtlasTool.Text } >= 4)
+                if (style == AtlasTemplate.Relief) {
+                    assertTrue(map.marks.any { it.tool.terrain })
+                    assertTrue(map.marks.any { it.tool == AtlasTool.River })
+                }
+                val history = AtlasHistory(map)
+                val index = map.marks.indexOfFirst { it.tool == AtlasTool.Text }
+                val renamed = map.marks[index].moved(AtlasPoint(20f, -10f), paper).copy(text = "新京")
+                history.push(map.replace(index, renamed))
+                history.undo()
+                assertEquals(map, history.current)
+                history.redo()
+                store.save(history.current)
+                assertEquals(map.replace(index, renamed), store.list().maps.single())
+                store.remove(map.id)
+            }
+        }
+    }
+
+    @Test
     fun terrainIsOneEditableStrokeWithEventIndependentSpacing() {
         fun samples(mark: AtlasMark) = buildList {
             mark.forEachTerrain { p, width -> add(p to width) }
