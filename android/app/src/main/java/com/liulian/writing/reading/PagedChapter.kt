@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -19,6 +20,8 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
@@ -59,13 +62,16 @@ internal fun PagedChapter(
         if (index != book.position) reader.turn(book, index)
     }
     val pickSource = { sources = true }
-    key(metrics, chapter.id) {
+    // 换章时保留旧页，目标正文排好后才接着翻，避免「空纸 → 原页 → 正在排版」的闪动。
+    key(metrics.copy(webFace = null)) {
         var leaves by remember { mutableStateOf<ReadingLeaves?>(null) }
-        var failed by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) {
+        var failed by remember(chapter.id) { mutableStateOf(false) }
+        var prepared by remember(chapter.id, book.position, metrics) { mutableStateOf(false) }
+        LaunchedEffect(chapter.id, book.position, metrics) {
             if (metrics.width <= 0 || metrics.height <= 0) return@LaunchedEffect
             try {
                 leaves = withContext(Dispatchers.Default) { paginateChapter(chapter, metrics) }
+                prepared = true
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -74,7 +80,7 @@ internal fun PagedChapter(
         }
         val layout = leaves
         val measure: (IntSize) -> Unit = { body = it }
-        if (layout == null)
+        if (layout == null || failed)
             ReaderSheet(Modifier.fillMaxSize(), reader, book, enabled, measure, pickSource) {
                 Text(
                     if (failed) "排版失败，请返回目录重新打开" else "正在排版…",
@@ -82,7 +88,7 @@ internal fun PagedChapter(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        else TurningLeaf(layout, reader, book, enabled, notify, measure, pickSource) { directory = true }
+        else TurningLeaf(layout, reader, book, enabled && prepared, notify, measure, pickSource) { directory = true }
     }
 }
 
@@ -94,16 +100,18 @@ private fun ReaderSheet(
     enabled: Boolean,
     measure: (IntSize) -> Unit,
     pickSource: () -> Unit,
-    measureHeader: (IntSize) -> Unit = {},
+    bodyModifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     val pos = book.position
-    Column(modifier.padding(horizontal = 6.dp)) {
-        Row(Modifier.fillMaxWidth().onSizeChanged(measureHeader), verticalAlignment = Alignment.CenterVertically) {
+    val gutter = Modifier.padding(horizontal = PaperSpace.section + 6.dp)
+    Box(modifier.safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+    Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().then(gutter), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f)
-                    .clickable(onClickLabel = if (enabled) "返回目录" else "取消读取") { reader.exitPage() }
+                    .clickable(interactionSource = null, indication = null, onClickLabel = if (enabled) "返回目录" else "取消读取") { reader.exitPage() }
                     .heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -117,13 +125,12 @@ private fun ReaderSheet(
                 )
             }
             TextButton(pickSource, enabled = enabled) { Text("换书源", fontSize = 14.sp) }
-            if (enabled && reader.webFace != null) Text("仅供阅读", color = secondary, fontSize = 14.sp)
-            else
-                TextButton({ if (enabled) reader.analyzeChapter(book) else reader.exitPage() }) {
-                    Text(if (enabled) "拆解本章" else "取消", color = secondary, fontSize = 14.sp)
-                }
+            TextButton({ if (enabled) reader.analyzeChapter(book) else reader.exitPage() }) {
+                Text(if (enabled) "拆解本章" else "取消", color = secondary, fontSize = 14.sp)
+            }
         }
-        Box(Modifier.fillMaxWidth().weight(1f).onSizeChanged(measure)) {
+        // 点击区域包含纸张留白，分页仍按扣除页边距后的正文宽度计算。
+        Box(Modifier.fillMaxWidth().weight(1f).then(bodyModifier).then(gutter).onSizeChanged(measure)) {
             content()
             if (reader.feedback.isNotBlank())
                 Surface(
@@ -138,12 +145,13 @@ private fun ReaderSheet(
                     )
                 }
         }
-        ReaderFooter(pos + 1, book.titles.size, secondary)
+        ReaderFooter(pos + 1, book.titles.size, secondary, gutter)
+    }
     }
 }
 
 @Composable
-private fun ReaderFooter(chapter: Int, total: Int, ink: Color) {
+private fun ReaderFooter(chapter: Int, total: Int, ink: Color, modifier: Modifier) {
     val ctx = LocalContext.current.applicationContext
     var time by remember { mutableStateOf("") }
     var level by remember { mutableIntStateOf(-1) }
@@ -156,7 +164,7 @@ private fun ReaderFooter(chapter: Int, total: Int, ink: Color) {
             delay(60000L - System.currentTimeMillis() % 60000L)
         }
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
             "$chapter/$total",
             Modifier.weight(1f).semantics { contentDescription = "第 $chapter 章，共 $total 章" },
@@ -188,40 +196,60 @@ private fun TurningLeaf(
     pickSource: () -> Unit,
     openDirectory: () -> Unit,
 ) {
+    var visible by remember { mutableStateOf(layout) }
     var page by remember { mutableIntStateOf(layout.pageAt(reader.anchor)) }
     var drag by remember { mutableFloatStateOf(0f) }
     var settling by remember { mutableStateOf(false) }
+    var crossing by remember { mutableIntStateOf(0) }
     var tilt by remember { mutableFloatStateOf(1f) }
     val scope = rememberCoroutineScope()
-    val width = layout.metrics.width.toFloat()
     val paper = MaterialTheme.colorScheme.background
     val ink = MaterialTheme.colorScheme.onSurface
-    val normal = remember(layout, ink) { layout.metrics.paint(false).apply { color = ink.toArgb() } }
-    val bold = remember(layout, ink) { layout.metrics.paint(true).apply { color = ink.toArgb() } }
+    val front = remember(visible, ink) { LeafPaint(visible, ink) }
+    val incoming = remember(layout, ink) { LeafPaint(layout, ink) }
     val labels =
-        remember(page) {
-            layout.pages[page]
+        remember(visible, page) {
+            visible.pages[page]
                 .groupBy { it.heading }
                 .values
                 .map { lines ->
-                    AnnotatedString(layout.text.substring(lines.first().start, lines.last().end).trimEnd())
+                    AnnotatedString(visible.text.substring(lines.first().start, lines.last().end).trimEnd())
                 }
         }
+    suspend fun finish(to: Float) {
+        if (drag == to) return
+        val ms = (190 * abs(to - drag)).toInt().coerceIn(75, 190)
+        animate(drag, to, animationSpec = tween(ms, easing = LinearOutSlowInEasing)) { value, _ -> drag = value }
+    }
+    // 翻章请求成功与失败都从当前折痕继续；加载期间不清空正文、不重置手势。
+    LaunchedEffect(layout, enabled, crossing) {
+        if (!enabled || (crossing == 0 && layout === visible)) return@LaunchedEffect
+        if (layout !== visible) {
+            if (crossing != 0) finish(-crossing.toFloat())
+            page = layout.pageAt(reader.anchor)
+            visible = layout
+        } else finish(0f)
+        drag = 0f
+        settling = false
+        crossing = 0
+    }
     fun settle(direction: Int) {
-        if (!enabled || settling) return
+        if (!enabled || settling || visible !== layout) return
         val next = page + direction
         val cross = next !in layout.pages.indices
         val edge = cross && book.position + direction !in book.titles.indices
         settling = true
+        if (cross && !edge) {
+            crossing = direction
+            reader.turn(book, book.position + direction, last = direction < 0)
+            return
+        }
         scope.launch {
             try {
-                animate(drag, if (edge) 0f else -direction.toFloat(), animationSpec = tween(185)) { value, _ ->
-                    drag = value
-                }
+                finish(if (edge) 0f else -direction.toFloat())
                 when {
                     direction == 0 -> Unit
                     edge -> notify(if (direction < 0) "已经是第一页" else "已经是最后一页")
-                    cross -> reader.turn(book, book.position + direction, last = direction < 0)
                     else -> {
                         page = next
                         reader.markPage(book, layout.pages[next].first().start)
@@ -233,57 +261,61 @@ private fun TurningLeaf(
             }
         }
     }
-    val change by rememberUpdatedState(::settle)
-    var top by remember { mutableIntStateOf(0) }
-    fun DrawScope.drawPage(index: Int) {
-        val lines = layout.pages.getOrNull(index) ?: return
-        val canvas = drawContext.canvas.nativeCanvas
-        for (line in lines) canvas.drawText(layout.slice(line), 0f, line.baseline, if (line.heading) bold else normal)
-    }
-    // 同一章的相邻页共用页眉和页脚。折痕按整张纸裁剪，正文仍按实际可用高度分页。
+    // ::settle 不按捕获值判等，换章后会让手势继续使用旧章节和旧排版。
+    val change by rememberUpdatedState { direction: Int -> settle(direction) }
+    val active by rememberUpdatedState(enabled && !settling && layout === visible)
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var textOrigin by remember { mutableStateOf(Offset.Zero) }
+    val fold = remember { PaperFold() }
+    // 跨章未就绪时只掀起页边，不让整张纸先翻过去。记录真实拖距供松手判断。
+    var raw by remember { mutableFloatStateOf(0f) }
+    // 纸背与投影贯穿整个窗口；正文在自己的画布中精确对齐，页眉页脚只绘制一次。
     val sheet =
         Modifier.fillMaxSize()
             .testTag("reading-leaf")
+            .onSizeChanged { fold.size = it }
+            .onGloballyPositioned { origin = it.positionInRoot() }
             .drawWithContent {
-                if (drag == 0f) drawContent()
-                else {
-                    val target = page + if (drag < 0) 1 else -1
-                    drawFold(drag, tilt, paper, { drawContent() }) {
-                        if (target in layout.pages.indices) {
-                            val y = top.toFloat()
-                            clipRect(top = y, bottom = y + layout.metrics.height, clipOp = ClipOp.Difference) {
-                                this@drawWithContent.drawContent()
-                            }
-                            translate((size.width - width) / 2f, y) { drawPage(target) }
-                        }
-                    }
-                }
+                drawContent()
+                if (drag != 0f) fold.shade(this, drag, tilt, paper, front, page, textOrigin - origin)
             }
             .pointerInput(enabled) {
                 if (enabled)
                     detectHorizontalDragGestures(
-                        onDragStart = { if (!settling) tilt = if (it.y < size.height / 2) -1f else 1f },
+                        onDragStart = {
+                            if (active) {
+                                raw = 0f
+                                tilt = (it.y / size.height * 2f - 1f).coerceIn(-1f, 1f)
+                            }
+                        },
                         onDragCancel = { change(0) },
                         onDragEnd = {
                             change(
                                 when {
-                                    drag < -.12f -> 1
-                                    drag > .12f -> -1
+                                    raw < -.12f -> 1
+                                    raw > .12f -> -1
                                     else -> 0
                                 }
                             )
                         },
                     ) { event, amount ->
                         event.consume()
-                        if (!settling) drag = (drag + amount / size.width).coerceIn(-1f, 1f)
+                        if (active) {
+                            raw = (raw + amount / size.width).coerceIn(-1f, 1f)
+                            val target = page + if (raw < 0) 1 else -1
+                            drag = if (target in visible.pages.indices) raw else raw / (1f + 6f * abs(raw))
+                        }
                     }
             }
-    ReaderSheet(sheet, reader, book, enabled, measure, pickSource, { top = it.height }) {
+    // 全局按压效果会将整页缩到 98%，此处禁用，保留原生点击语义。
+    val bodyModifier = Modifier.clickable(
+        interactionSource = null, indication = null, enabled = active, onClickLabel = "打开书籍目录", onClick = openDirectory,
+    )
+    ReaderSheet(sheet, reader, book, enabled, measure, pickSource, bodyModifier) {
         Canvas(
-            // 轻点正文只开浮层；整页横滑一旦接管手势，点击就会自动取消。
-            Modifier.fillMaxSize().clickable(enabled && !settling, onClickLabel = "打开书籍目录", onClick = openDirectory).semantics {
+            Modifier.fillMaxSize().onGloballyPositioned { textOrigin = it.positionInRoot() }.semantics {
                 this[SemanticsProperties.Text] = labels
-                stateDescription = "本章第 ${page+1} 页，共 ${layout.pages.size} 页"
+                stateDescription = "本章第 ${page+1} 页，共 ${visible.pages.size} 页"
                 customActions =
                     listOf(
                         CustomAccessibilityAction("上一页") {
@@ -297,57 +329,96 @@ private fun TurningLeaf(
                     )
             }
         ) {
-            drawPage(page)
+            val next = page + if (drag < 0f) 1 else -1
+            val cross = next !in visible.pages.indices
+            if (drag == 0f || (cross && layout === visible)) front.draw(this, page)
+            else {
+                val offset = textOrigin - origin
+                val mask = fold.frontMask(drag, tilt, offset)
+                clipPath(mask) { front.draw(this, page) }
+                clipPath(mask, ClipOp.Difference) {
+                    if (cross) incoming.draw(this, if (drag < 0) 0 else layout.pages.lastIndex)
+                    else front.draw(this, next)
+                }
+            }
         }
     }
 }
 
-/** 沿移动的折痕裁剪书页再把正面靠近折痕的窄条翻到背面 */
-private fun DrawScope.drawFold(delta: Float, tilt: Float, paper: Color, current: () -> Unit, adjacent: () -> Unit) {
-    val w = size.width
-    val h = size.height
-    val t = abs(delta)
-    val dir = if (delta < 0) 1f else -1f
-    val x = if (delta < 0) (1 - t) * w else t * w
-    val band = w * .14f * (4 * t * (1 - t))
-    val skew = band * tilt * .45f
-    val start = if (dir > 0) 0f else w
-    val fold =
-        Path().apply {
-            moveTo(start, 0f)
-            lineTo(x + skew, 0f)
-            lineTo(x - skew, h)
-            lineTo(start, h)
-            close()
+private class LeafPaint(val layout: ReadingLeaves, ink: Color) {
+    private val normal = layout.metrics.paint(false).apply { color = ink.toArgb() }
+    private val bold = layout.metrics.paint(true).apply { color = ink.toArgb() }
+
+    fun draw(scope: DrawScope, index: Int) {
+        val canvas = scope.drawContext.canvas.nativeCanvas
+        for (line in layout.pages[index]) {
+            val end = if (layout.text[line.end - 1] == '\n') line.end - 1 else line.end
+            canvas.drawText(layout.text, line.start, end, 0f, line.baseline, if (line.heading) bold else normal)
         }
-    clipPath(fold) { current() }
-    clipPath(fold, ClipOp.Difference) { adjacent() }
-    if (band < 1f) return
-    val back =
-        Path().apply {
-            moveTo(x + skew, 0f)
-            lineTo(x + skew + dir * band * .7f, 0f)
-            lineTo(x - skew + dir * band, h)
-            lineTo(x - skew, h)
-            close()
-        }
-    val a = Offset(x + skew, 0f)
-    val b = a + Offset(dir * band, dir * band * 2 * skew / h)
-    clipPath(back) {
-        drawRect(paper)
-        scale(-1f, 1f, Offset(x, h / 2)) { current() }
-        drawRect(paper.copy(alpha = .9f))
-        drawRect(
-            Brush.linearGradient(listOf(Color.Black.copy(.24f), Color.White.copy(.23f), Color.Black.copy(.12f)), a, b)
-        )
     }
-    clipPath(back, ClipOp.Difference) {
-        drawRect(
-            Brush.linearGradient(
-                listOf(Color.Transparent, Color.Black.copy(.24f), Color.Transparent),
-                a,
-                b + (b - a) * .35f,
-            )
-        )
+}
+
+/** 正文裁剪和全屏折痕使用同一条轴。翻动仅重绘，不平移内容、不重复绘制 Compose 控件。 */
+private class PaperFold {
+    var size = IntSize.Zero
+    private val mask = Path()
+    private fun center(delta: Float) = (if (delta < 0) 1f + delta else delta) * size.width
+    private fun radius(delta: Float) = minOf(size.width * .18f, size.height * .16f) * 4 * abs(delta) * (1 - abs(delta))
+
+    fun frontMask(delta: Float, tilt: Float, offset: Offset): Path {
+        val x = center(delta) - offset.x
+        val skew = radius(delta) * tilt * .27f
+        val edge = (if (delta < 0) 0f else size.width.toFloat()) - offset.x
+        return mask.apply {
+            reset()
+            moveTo(edge, -offset.y)
+            lineTo(x + skew, -offset.y)
+            lineTo(x - skew, size.height - offset.y)
+            lineTo(edge, size.height - offset.y)
+            close()
+        }
+    }
+
+    fun shade(scope: DrawScope, delta: Float, tilt: Float, paper: Color, front: LeafPaint, page: Int, offset: Offset) {
+        val band = radius(delta)
+        if (band < 1f) return
+        val x = center(delta)
+        val direction = if (delta < 0) 1f else -1f
+        val h = size.height.toFloat()
+        val angle = Math.toDegrees(kotlin.math.atan2((band * tilt * .54f).toDouble(), h.toDouble())).toFloat()
+        val night = paper.luminance() < .35f
+        with(scope) {
+            // 将局部坐标系原点放到折线上，沿法线绘制纸背、压痕和落影。两端越过屏幕再裁切。
+            translate(x, h / 2) {
+                rotate(angle, Offset.Zero) {
+                    scale(direction, 1f, Offset.Zero) {
+                        val light = if (night) .09f else .38f
+                        val shadow = if (night) .46f else .23f
+                        val pos = Offset(0f, -h)
+                        val sheet = Size(band, 2 * h)
+                        drawRect(paper, pos, sheet)
+                        clipRect(0f, -h, band, h) {
+                            scale(-direction, 1f, Offset.Zero) {
+                                rotate(-angle, Offset.Zero) {
+                                    translate(offset.x - x, offset.y - h / 2) { front.draw(this, page) }
+                                }
+                            }
+                            drawRect(paper.copy(alpha = if (night) .88f else .80f), pos, sheet)
+                        }
+                        val start = -band * .15f
+                        val end = band * 1.56f
+                        drawRect(
+                            Brush.horizontalGradient(
+                                0f to Color.Transparent, .0877f to Color.Black.copy(shadow),
+                                .16f to Color.Black.copy(shadow * .28f), .38f to Color.White.copy(light),
+                                .59f to Color.White.copy(light * .28f), .67f to Color.Black.copy(shadow * .32f),
+                                .675f to Color.Black.copy(shadow), .8f to Color.Black.copy(shadow * .36f),
+                                1f to Color.Transparent, startX = start, endX = end,
+                            ), Offset(start, -h), Size(end - start, 2 * h),
+                        )
+                    }
+                }
+            }
+        }
     }
 }

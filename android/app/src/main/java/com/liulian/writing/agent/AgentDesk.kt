@@ -126,6 +126,7 @@ internal class AgentDesk(
     private val tasks: (List<AgentTask>) -> Unit,
     private val record: (AgentThread) -> Unit,
     private val write: (Book, String) -> Unit,
+    private val access: DraftAccess = DraftAccess.Ask,
     private val delegate: suspend (AgentThread) -> String,
 ) {
     private var delegates = 0
@@ -171,25 +172,36 @@ internal class AgentDesk(
                 error("子代理未完成，不得声称已完成。")
             }
         }
+        if (access == DraftAccess.Read) return error("当前工作区为只读。")
         if (name != "mcp_write_book" || wrote) return error("本轮不可再写入。")
         if (!matches()) return stale
         val mode = args.getString("mode")
         val text = args.getString("text").trim()
         if (
-            mode !in setOf("追加正文", "新建章节", "保存摘要", "加入资料", "保存设定", "保存架构", "保存蓝图") ||
+            mode !in setOf("替换正文", "追加正文", "新建章节", "保存摘要", "加入资料", "保存设定", "保存架构", "保存蓝图") ||
                 text.length !in 1..60000 ||
                 '\u0000' in text
         )
             return error("写入目标或文字无效。")
         val before = current()
-        if (mode == "追加正文" && before.chapter.finalized) return error("本章已定稿，不能追加。")
+        val bodyEdit = mode == "追加正文" || mode == "替换正文"
+        if (bodyEdit && before.chapter.finalized) return error("本章已定稿，不能修改正文。")
+        if (mode == "替换正文" && access != DraftAccess.Full) return error("替换正文需要完整修改权限。")
         val target = if (mode == "新建章节") before.nextChapterTitle() else before.chapter.title
         val title = "$mode · 《${before.title.take(60)}》 · ${target.take(60)}"
-        if (!allow(title, text, if (mode.startsWith("保存")) "将替换该项原有内容，请核对后确认。" else "将以下文字写入作品，确认后立即生效。"))
+        if (access != DraftAccess.Full && !allow(title, text, if (mode.startsWith("保存")) "将替换该项原有内容，请核对后确认。" else "将以下文字写入作品，确认后立即生效。"))
             return refused
         if (current() != before) return stale
         val receipt = "已写入 · $title · ${text.length} 字"
-        write(before.applyAnswer(text, mode), receipt)
+        currentCoroutineContext().ensureActive()
+        val next = if (bodyEdit && access == DraftAccess.Full) {
+            val body = if (mode == "替换正文") text else before.applyAnswer(text, mode).chapter.body
+            if (body == before.chapter.body) return error("正文没有变化。")
+            before.copy(chapters = before.chapters.mapIndexed { index, chapter ->
+                if (index == before.current) chapter.replaceDraft(body, "智能体修改前") else chapter
+            })
+        } else before.applyAnswer(text, mode)
+        write(next, receipt)
         wrote = true
         return ok(receipt + "。本轮查阅工具仍为写入前快照。")
     }

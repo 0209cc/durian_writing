@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
     // 笔记本要使用当前应用的存储位置以免沿用缓存里的旧位置
@@ -36,19 +37,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scheduleRadar(applicationContext)
+        scheduleDailyBackup(applicationContext)
         setContent {
-            val night =
-                when (vm.library.theme) {
-                    1 -> false
-                    2 -> true
-                    else -> isSystemInDarkTheme()
-                }
+            val theme = InkTheme.fromId(vm.library.theme).resolve(isSystemInDarkTheme())
+            val night = theme.night
             LaunchedEffect(night) {
                 val style = if (night) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0x55172820)
                 enableEdgeToEdge(style, style)
             }
             WritingAtmosphere {
-                PaperInk(night) { PaperInteractions { Workspace(vm) } }
+                PaperInk(theme) { PaperInteractions(vm.workspace.haptics) { Workspace(vm) } }
             }
         }
     }
@@ -183,11 +181,13 @@ private fun Workspace(vm: Notebook) {
             if (arrived.value < 1f) arrived.animateTo(1f, tween(170, easing = LinearOutSlowInEasing))
         }
         WritingDrawer(vm, page, open) { drawer ->
+            // 只有阅读纸面延伸到系统栏下，触控区域仍由 ReaderSheet 避让。
+            val fullLeaf = page == Page.Study && viewModel<StudySession>().reader.chapter != null
             Column(
-                Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
+                Modifier.fillMaxSize().then(if (fullLeaf) Modifier else Modifier.safeDrawingPadding().imePadding()),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(Modifier.weight(1f).widthIn(max = 900.dp).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                Box(Modifier.weight(1f).then(if (fullLeaf) Modifier else Modifier.widthIn(max = 900.dp)).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     Column(
                         Modifier.fillMaxSize().graphicsLayer {
                             val remaining = 1f - arrived.value
@@ -283,6 +283,7 @@ private fun Workspace(vm: Notebook) {
     if (sheet == "chapterContext") ChapterContextPicker(vm) { sheet = "" }
     else if (sheet == "reviewers") SubagentPanel(vm) { sheet = "" }
     else if (sheet == "prompts") CardMenu(vm, CardKind.Prompt, { sheet = "" }) { open(Page.Chat) }
+    else if (sheet == "desk") WorkspaceOptions(vm) { sheet = "" }
     else if (sheet.isNotEmpty())
         InkSheet({ sheet = "" }) {
             Column(
@@ -330,32 +331,12 @@ private fun Workspace(vm: Notebook) {
                         }
                         ContextPanel(vm)
                     }
-                    "tools" ->
-                        if (vm.book.chat.isStudioChat)
-                            ToolGrid {
-                                tile(InkIcon.SquarePlus, "新建普通对话", "可使用作品、附件与卡片", !vm.busy) {
-                                    vm.newChat()
-                                    sheet = ""
-                                }
-                                tile(InkIcon.Info, "本轮上下文") { sheet = "context" }
-                            }
-                        else
-                            ToolGrid {
-                                tile(InkIcon.FileText, "添加附件", "任意格式 · 每个最多 32 MB") {
-                                    sheet = ""
-                                    attachmentBook = vm.book.id
-                                    attachingTo = vm.book.chat.id
-                                    attachment.launch(arrayOf("*/*"))
-                                }
-                                tile(InkIcon.Workflow, "子代理审稿", "分工审读本章并汇总", !vm.busy) { sheet = "reviewers" }
-                                tile(InkIcon.FolderOpen, "素材库") { open(Page.Materials) }
-                                tile(InkIcon.BookOpen, "关联章节", "为本对话多选参考章节", !vm.busy) { sheet = "chapterContext" }
-                                tile(InkIcon.FileInput, "导入作品", action = pick)
-                                tile(InkIcon.NotebookText, "提示词") { sheet = "prompts" }
-                                tile(InkIcon.Info, "本轮上下文") { sheet = "context" }
-                                tile(InkIcon.Sparkles, "Skill 与 MCP") { open(Page.Extensions) }
-                                tile(InkIcon.Download, "导出当前作品") { sheet = "export" }
-                            }
+                    "tools" -> AgentToolsPanel(vm, { sheet = it }, open, pick) {
+                        sheet = ""
+                        attachmentBook = vm.book.id
+                        attachingTo = vm.book.chat.id
+                        attachment.launch(arrayOf("*/*"))
+                    }
                 }
             }
         }

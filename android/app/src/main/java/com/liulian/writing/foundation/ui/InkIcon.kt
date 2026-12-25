@@ -315,6 +315,11 @@ internal object InkIcon {
     val TextAlignStart by line("text-align-start", "M21 5H3 M15 12H3 M17 19H3", true)
     val TextSearch by
         line("text-search", "M21 5H3 M10 12H3 M10 19H3 M14 15a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z M21 19l-1.9-1.9")
+    val Broom by
+        line(
+            "broom",
+            "M10 8V4a2 2 0 0 1 4 0v4 M5 8h14a2 2 0 0 1 2 2v2H3v-2a2 2 0 0 1 2-2Z M5 12l-1.5 7a1.5 1.5 0 0 0 1.5 2h14a1.5 1.5 0 0 0 1.5-2L19 12 M9 17l-.5 4",
+        )
     val Trash by
         line(
             "trash",

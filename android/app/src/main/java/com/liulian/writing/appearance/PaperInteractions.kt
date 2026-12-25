@@ -23,6 +23,9 @@ import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.staticCompositionLocalOf
+import android.view.HapticFeedbackConstants
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
@@ -40,25 +43,42 @@ private val nonPressStates =
         )
     }
 
+private val LocalTick = staticCompositionLocalOf<() -> Unit> { {} }
+
 @Composable
-internal fun PaperInteractions(content: @Composable () -> Unit) {
+internal fun rememberInkTick(): () -> Unit = LocalTick.current
+
+@Composable
+internal fun PaperInteractions(enabled: Boolean = true, content: @Composable () -> Unit) {
     val ink = MaterialTheme.colorScheme.tertiary
+    val view = LocalView.current
+    val tick: () -> Unit = remember(view, enabled) {
+        var last = -100L
+        {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (enabled && now - last >= 65) {
+                last = now
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+        }
+    }
     // 即使把波纹调成透明也可能闪光
     // 所以触摸时直接跳过波纹但保留键盘导航的焦点提示
     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     CompositionLocalProvider(
         LocalRippleConfiguration provides if (keyboard) nonPressStates else null,
-        LocalIndication provides remember(ink) { PaperIndication(ink) },
+        LocalTick provides tick,
+        LocalIndication provides remember(ink, tick) { PaperIndication(ink, tick) },
         content = content,
     )
 }
 
-private data class PaperIndication(val ink: Color) : IndicationNodeFactory {
+private data class PaperIndication(val ink: Color, val tick: () -> Unit) : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode =
-        PaperIndicationNode(interactionSource, ink)
+        PaperIndicationNode(interactionSource, ink, tick)
 }
 
-private class PaperIndicationNode(private val source: InteractionSource, private val ink: Color) :
+private class PaperIndicationNode(private val source: InteractionSource, private val ink: Color, private val tick: () -> Unit) :
     Modifier.Node(), DrawModifierNode {
     private var pressed = false
     private var focused = false
@@ -72,7 +92,7 @@ private class PaperIndicationNode(private val source: InteractionSource, private
                     is PressInteraction.Press,
                     is FocusInteraction.Focus,
                     is HoverInteraction.Enter -> active.add(event)
-                    is PressInteraction.Release -> active.remove(event.press)
+                    is PressInteraction.Release -> if (active.remove(event.press) && isAttached) tick()
                     is PressInteraction.Cancel -> active.remove(event.press)
                     is FocusInteraction.Unfocus -> active.remove(event.focus)
                     is HoverInteraction.Exit -> active.remove(event.enter)

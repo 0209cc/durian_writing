@@ -48,24 +48,75 @@ class PersonalScreenTest {
                 onNodeWithText("1 章 · 0 字").performClick()
                 val chapter = onNodeWithText("第一章")
                 chapter.performTouchInput { swipeLeft() }
-                onNodeWithText("第一章", useUnmergedTree = true).assertIsDisplayed()
+                chapter.assertExists()
                 if (capture) shot("chapter-swipe")
                 onNodeWithText("回收").assertIsDisplayed().performClick()
                 onNodeWithText("第一章").assertIsDisplayed()
                 onNodeWithText("回收").assertDoesNotExist()
                 onNodeWithContentDescription("返回").performClick()
                 onNodeWithContentDescription("回收站").performClick()
-                onNodeWithText("第一章").assertExists()
+                onNodeWithText("第一章").assertDoesNotExist()
+                onNodeWithText("回收站是空的").assertIsDisplayed()
+                onNodeWithContentDescription("全部删除").assertIsNotEnabled()
+                onNodeWithContentDescription("返回").performClick()
+                onNodeWithText("1 章 · 0 字").performClick()
+                onNodeWithContentDescription("作品选项").performClick()
+                onNodeWithText("章节回收站").performScrollTo().performClick()
             }
             recycle(capture = true)
             onNodeWithText("恢复").performClick()
             onNodeWithContentDescription("返回").performClick()
             recycle()
-            onNodeWithText("彻底删除").performClick()
+            onNodeWithContentDescription("永久删除第一章").performClick()
             onNodeWithText("取消").performClick()
+            onNodeWithContentDescription("作品选项").performClick()
+            onNodeWithText("章节回收站").performScrollTo().performClick()
+            onNodeWithContentDescription("永久删除第一章").performClick()
+            onNodeWithText("确认删除").performClick()
+            onNodeWithText("暂无删除的章节").assertIsDisplayed()
+            Unit
+        }
+
+    @Test
+    fun bookBinOnlyClearsConfirmedBooks() =
+        with(compose) {
+            home()
+            val vm = androidx.lifecycle.ViewModelProvider(activity)[Notebook::class.java]
+            val keep = Book(chapters = listOf(Chapter("old", "不应在此显示"))).removeChapter("old")
+            val time = java.time.LocalDateTime.of(2026, 12, 22, 23, 15, 10)
+                .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val book = Book(title = "雾港来信", chapters = listOf(Chapter(title = "渡口", body = "风吹过渡口".repeat(512))),
+                cover = 1, folder = "悬疑", trash = true, trashedAt = time)
+            val rest = listOf("长桥夜雨", "山中旧事", "雪落人间时").mapIndexed { i, name ->
+                Book(title = name, cover = listOf(0, 2, 3)[i], trash = true, trashedAt = time - (i + 1) * 92852000L,
+                    chapters = listOf(Chapter(title = "第一章", body = "天色渐晚".repeat(111 + 2048 * i))))
+            }
+            runOnIdle { vm.save(Library(books = listOf(keep) + rest + book, theme = 1)) }
+            onNodeWithContentDescription("回收站").performClick()
+            onNodeWithText("不应在此显示").assertDoesNotExist()
+            onNodeWithText("书籍字数：2560字").assertIsDisplayed()
+            onNodeWithText("回收时间：2026.12.22 23:15:10").assertIsDisplayed()
+            shot("book-bin")
+            runOnIdle { vm.save(vm.library.copy(theme = 2)) }
+            shot("book-bin-night")
+            onNodeWithContentDescription("搜索回收站").performClick()
+            onNode(hasSetTextAction()).performTextInput("悬疑")
+            onNodeWithText("长桥夜雨").assertDoesNotExist()
+            onNodeWithContentDescription("全部删除").assertDoesNotExist()
+            onNodeWithContentDescription("雾港来信的更多操作").performClick()
+            onNodeWithText("恢复").performClick()
+            onNodeWithContentDescription("返回").performClick()
+            onNodeWithContentDescription("长桥夜雨的更多操作").performClick()
             onNodeWithText("彻底删除").performClick()
             onNodeWithText("确认删除").performClick()
+            onNodeWithContentDescription("全部删除").performClick()
+            onNodeWithText("删除回收站中的全部 2 本书？").assertIsDisplayed()
+            onNodeWithText("取消").performClick()
+            onNodeWithText("山中旧事").assertIsDisplayed()
+            onNodeWithContentDescription("全部删除").performClick()
+            onNodeWithText("确认删除").performClick()
             onNodeWithText("回收站是空的").assertIsDisplayed()
+            runOnIdle { check(vm.library.books == listOf(keep, book.copy(trash = false, trashedAt = 0L))) }
             Unit
         }
 
@@ -78,13 +129,34 @@ class PersonalScreenTest {
             onNodeWithText("码字日历").assertExists()
             shot("writing-stats")
             onNodeWithContentDescription("自定义码字数据").performClick()
-            shot("writing-options")
-            onNode(hasText("摸鱼次数") and isToggleable()).assertIsOn().performClick()
+            captureScreen("writing-options", dialog = true)
+            fun metric(label: String) = onNode(hasText(label) and isToggleable())
+            val words = metric("净增字数")
+            val duration = metric("码字时长")
+            val start = words.fetchSemanticsNode().boundsInRoot.center
+            val next = duration.fetchSemanticsNode().boundsInRoot.center
+            words.performTouchInput {
+                down(center)
+                advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+                moveBy(next - start)
+                up()
+            }
+            check(duration.fetchSemanticsNode().boundsInRoot.center == start)
+            words.assertIsOn()
+            metric("摸鱼次数").assertIsOn().performClick().assertIsOff()
+            onNodeWithText("已显示 8/9").assertIsDisplayed()
+            captureScreen("stats-options", dialog = true)
+            onNodeWithText("排序").performClick()
+            metric("码字书籍").performScrollTo().performClick().assertIsOn()
+            metric("连续天数").performClick()
+            onNodeWithText("结束排序").performScrollTo().performClick()
+            metric("摸鱼次数").assertIsOff()
             onNodeWithText("突出未码字日期").performScrollTo().performClick()
             onNodeWithText("完成").performScrollTo().performClick()
             onNodeWithText("摸鱼次数").assertDoesNotExist()
             val options = WritingOptions.load(activity)
             check(!options.markMissing && WritingMetric.IdleCount in options.hidden)
+            check(options.order == WritingOptions().move(0, 1).move(8, 7).order)
             onNodeWithText("周报").performClick()
             onNodeWithText("本周概览").assertIsDisplayed()
             Unit

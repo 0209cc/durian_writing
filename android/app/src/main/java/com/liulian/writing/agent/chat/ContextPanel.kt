@@ -14,15 +14,25 @@ import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlinx.coroutines.*
 
-private fun Number.shortTokens(): String =
+internal fun Number.shortTokens(): String =
     when {
         toLong() >= 1_000_000 -> String.format(Locale.ROOT, "%.2fM", toDouble() / 1_000_000)
         toLong() >= 1000 -> String.format(Locale.ROOT, "%.1fK", toDouble() / 1000)
         else -> toString()
     }
 
+internal fun TurnUsage.cacheRateText(): String {
+    if (cacheInput <= 0 || cached !in 0..cacheInput) return "—"
+    if (cached == 0L) return "0%"
+    if (cached == cacheInput) return "100%"
+    val percent = cached * 100.0 / cacheInput
+    if (percent < 0.1) return "<0.1%"
+    if (percent > 99.9) return ">99.9%"
+    return String.format(Locale.ROOT, "%.1f", percent).removeSuffix(".0") + "%"
+}
+
 @Composable
-private fun estimated(vm: Notebook): WindowStats {
+internal fun estimatedContext(vm: Notebook): WindowStats {
     val app = LocalContext.current.applicationContext
     val book = vm.book
     if (book.chat.isStudioChat)
@@ -58,7 +68,7 @@ private fun estimated(vm: Notebook): WindowStats {
 
 @Composable
 internal fun ContextGauge(vm: Notebook, show: () -> Unit) {
-    val stats = estimated(vm)
+    val stats = estimatedContext(vm)
     val fraction = (stats.total.toFloat() / vm.route.contextLimit).coerceIn(0f, 1f)
     val c = MaterialTheme.colorScheme
     val ink = if (fraction > .8f) c.error else c.primary
@@ -85,7 +95,7 @@ internal fun ContextGauge(vm: Notebook, show: () -> Unit) {
 
 @Composable
 internal fun ContextPanel(vm: Notebook) {
-    val stats = estimated(vm)
+    val stats = estimatedContext(vm)
     val book = vm.book
     val chat = book.chat
     val usage = chat.usage
@@ -142,12 +152,11 @@ internal fun ContextPanel(vm: Notebook) {
                 if (usage.reports == 0)
                     Secondary(if (usage.calls > 0) "此接口没有返回用量。上方仅为估算，不是账单。" else "暂无用量记录。支持用量回传的模型会在回复后显示数据。")
                 else {
-                    val hit = if (usage.cacheKnown && usage.input > 0) "${usage.cached * 100 / usage.input}%" else "—"
                     val cells =
                         listOf(
                             "累计输入" to usage.input.shortTokens(),
-                            "累计输出" to usage.output.shortTokens(),
-                            "缓存命中" to hit,
+                            "累计输出" to if (usage.outputReports > 0) usage.output.shortTokens() else "—",
+                            "缓存命中率" to usage.cacheRateText(),
                             "上次输入" to if (usage.last > 0) usage.last.shortTokens() else "—",
                         )
                     cells.chunked(2).forEach { pair ->
@@ -160,6 +169,13 @@ internal fun ContextPanel(vm: Notebook) {
                             }
                         }
                     }
+                    Secondary(
+                        when {
+                            usage.input == 0L -> "输入为 0，无法计算缓存命中率。"
+                            usage.cacheInput == 0L -> "暂无可用的缓存数据，未回传不代表零命中。"
+                            else -> "缓存命中 ${usage.cached} / ${usage.cacheInput} tokens，仅统计已回传缓存数据的输入。"
+                        }
+                    )
                     Secondary("${usage.reports} / ${usage.calls} 次成功请求返回用量，含分批与工具轮次。")
                 }
             }

@@ -1,47 +1,17 @@
-// 每个进程只处理一轮对话并通过标准输入输出逐行收发消息
-// 密钥和服务地址都留在安卓端
-import { createInterface } from 'node:readline'
-import { DatabaseSync } from 'node:sqlite'
-import { readFileSync } from 'node:fs'
-import './agent.mjs'
+// Loaded via node --import before the unmodified DSH CLI. Each turn has a private profile.
+import { copyFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { resolve } from 'node:path'
 
-const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
-const iterator = lines[Symbol.asyncIterator]()
-
-async function next() {
-  const line = await iterator.next()
-  if (line.done) throw Error('Android disconnected')
-  return line.value
-}
-
-function emit(type, value) {
-  process.stdout.write(JSON.stringify({ type, value }) + '\n')
-}
-
-globalThis.trace = text => emit('trace', text)
-globalThis.dshEvent = json => emit('event', json)
-globalThis.mcpCall = async json => {
-  emit('mcp', json)
-  return next()
-}
-globalThis.publishFile = json => emit('file', json)
-globalThis.request = async body => {
-  emit('request', body)
-  return next()
-}
-
-try {
-  const version = JSON.parse(readFileSync('./node_modules/@deepseek-ai/dsh/package.json', 'utf8')).version
-  if (version !== '0.3.0-rc.3' || !DatabaseSync || !process.version.startsWith('v24.'))
-    throw Error('Incompatible environment')
-  emit('ready', version)
-  emit('answer', await globalThis.runAgent(await next()))
-} catch (error) {
-  // 错误日志只记错误类型避免写入服务返回的原文和参数或书稿
-  console.error('DSH turn failed:', error?.name ?? 'Error')
-  emit('failed', 'DSH')
-  process.exitCode = 1
-} finally {
-  lines.close()
-  process.stdin.pause()
-}
+const version = JSON.parse(readFileSync('./node_modules/@deepseek-ai/dsh/package.json', 'utf8')).version
+if (version !== '0.3.0-rc.3' || !process.version.startsWith('v24.')) throw Error('Incompatible environment')
+const turn = process.env.WRITING_TURN ?? String(process.pid)
+if (!/^[0-9a-f-]{1,36}$/.test(turn)) throw Error('Invalid turn id')
+const home = resolve(`turn-${turn}`)
+mkdirSync(home, { mode: 0o700 })
+process.on('exit', () => rmSync(home, { recursive: true, force: true }))
+process.env.DSH_HOME = home
+process.env.DSH_TELEMETRY_DISABLED = '1'
+const profile = resolve(home, 'profiles/writing')
+mkdirSync(profile, { recursive: true })
+for (const name of ['package.json', 'cordis.patch.yml']) copyFileSync(name, resolve(profile, name))
+console.error(`dsh ${version} · ${process.release.name} ${process.version} · ${process.platform}/${process.arch} · pid=${process.pid}`)

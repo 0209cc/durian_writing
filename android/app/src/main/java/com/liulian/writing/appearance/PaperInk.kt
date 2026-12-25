@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+internal val WenKai = FontFamily(Font(R.font.lxgw_wenkai_gb_screen))
+
 // 正文字体独立设置而不跟着界面字号变化
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 internal val Song =
@@ -170,19 +172,75 @@ private val dark =
         surfaceVariant = Color(0xFF292F30),
     )
 
+// 纸底、墨色、印色分别取样；各层容器在不透明的纸色上调墨，避免弹窗透出底下的字。
+private fun dyedPaper(paper: Color, ink: Color, primary: Color, seal: Color, night: Boolean = false): ColorScheme {
+    val surface = if (night) Color(0xFF1C2A44) else lerp(paper, Color.White, .65f)
+    val onColor = if (night) paper else Color.White
+    fun wash(amount: Float) = primary.copy(alpha = amount).compositeOver(paper)
+    val muted = ink.copy(alpha = if (night) .82f else .78f).compositeOver(paper)
+    return (if (night) dark else light).copy(
+        primary = primary,
+        onPrimary = onColor,
+        primaryContainer = wash(if (night) .22f else .14f),
+        onPrimaryContainer = ink,
+        secondary = muted,
+        onSecondary = onColor,
+        secondaryContainer = wash(.10f),
+        onSecondaryContainer = ink,
+        tertiary = seal,
+        onTertiary = onColor,
+        tertiaryContainer = seal.copy(alpha = if (night) .20f else .12f).compositeOver(paper),
+        onTertiaryContainer = ink,
+        inverseSurface = ink,
+        inverseOnSurface = paper,
+        inversePrimary = paper,
+        background = paper,
+        onBackground = ink,
+        surface = surface,
+        onSurface = ink,
+        surfaceDim = if (night) paper else wash(.14f),
+        surfaceBright = if (night) wash(.20f) else surface,
+        surfaceContainerLowest = if (night) paper else surface,
+        surfaceContainerLow = if (night) surface else paper,
+        surfaceContainer = wash(if (night) .12f else .05f),
+        surfaceContainerHigh = wash(if (night) .16f else .09f),
+        surfaceContainerHighest = wash(if (night) .20f else .14f),
+        surfaceVariant = wash(if (night) .12f else .05f),
+        onSurfaceVariant = muted,
+        outline = ink.copy(alpha = .66f).compositeOver(paper),
+        outlineVariant = ink.copy(alpha = .30f).compositeOver(paper),
+    )
+}
+
+private val bamboo = dyedPaper(Color(0xFFE5F1E3), Color(0xFF142F26), Color(0xFF16583E), Color(0xFF8B3A27))
+private val apricot = dyedPaper(Color(0xFFFBE6D8), Color(0xFF3A241F), Color(0xFF793824), Color(0xFF982F33))
+private val sky = dyedPaper(Color(0xFFE0EFF9), Color(0xFF172B41), Color(0xFF1A4E78), Color(0xFF883D25))
+private val stars = dyedPaper(Color(0xFF111C33), Color(0xFFE9EFFC), Color(0xFFA8D4FF), Color(0xFFFFD68D), night = true)
+
+internal val InkTheme.colors: ColorScheme
+    get() = when (this) {
+        InkTheme.FollowSystem -> error("先按系统明暗解析主题")
+        InkTheme.Paper -> light
+        InkTheme.Ink -> dark
+        InkTheme.Bamboo -> bamboo
+        InkTheme.Apricot -> apricot
+        InkTheme.Sky -> sky
+        InkTheme.Stars -> stars
+    }
+
 @Immutable
-internal class Mist(val night: Boolean) {
-    val top = if (night) Color(0xFF1D2326) else Color(0xFFF6F2E6)
-    val bottom = if (night) Color(0xFF131819) else Color(0xFFFBF9F1)
-    val glow = if (night) Color(0x47576365) else Color(0x45C6CBC4)
-    val haze = if (night) Color(0x3D4D5354) else Color(0x44DAD2C1)
-    val bubble = if (night) Color(0xFF353F41) else Color(0xFFE3E6DE)
-    val hint = if (night) Color(0xFFB8BBB3) else Color(0xFF565C59)
-    val pressed = if (night) Color(0xFFD8CFBA) else Color(0xFF10191A)
+internal class Mist(val night: Boolean, tint: ColorScheme? = null) {
+    val top = tint?.background ?: if (night) Color(0xFF1D2326) else Color(0xFFF6F2E6)
+    val bottom = tint?.surface ?: if (night) Color(0xFF131819) else Color(0xFFFBF9F1)
+    val glow = tint?.primary?.copy(alpha = .06f) ?: if (night) Color(0x47576365) else Color(0x45C6CBC4)
+    val haze = tint?.primary?.copy(alpha = .04f) ?: if (night) Color(0x3D4D5354) else Color(0x44DAD2C1)
+    val bubble = tint?.primaryContainer ?: if (night) Color(0xFF353F41) else Color(0xFFE3E6DE)
+    val hint = tint?.onSurfaceVariant ?: if (night) Color(0xFFB8BBB3) else Color(0xFF565C59)
+    val pressed = tint?.primary ?: if (night) Color(0xFFD8CFBA) else Color(0xFF10191A)
     val field = Color.White.copy(alpha = if (night) .06f else .72f)
     val card = Color.White.copy(alpha = if (night) .05f else .62f)
     val pill = Color.White.copy(alpha = if (night) .06f else .55f)
-    val chrome = if (night) Color(0xD4303636) else Color(0xE2FBF9F1)
+    val chrome = tint?.surface?.copy(alpha = .94f) ?: if (night) Color(0xD4303636) else Color(0xE2FBF9F1)
     val rim = Color.White.copy(alpha = if (night) .12f else .85f)
     val line = if (night) Color(0x17FFFFFF) else Color(0x20212726)
     val shade = if (night) Color(0x48020909) else Color(0x20212726)
@@ -233,15 +291,23 @@ internal fun Modifier.mistPane(
 }
 
 @Composable
-internal fun PaperInk(night: Boolean, content: @Composable () -> Unit) {
-    val colors = if (night) dark else light
-    val mist = if (night) nightMist else dayMist
+internal fun PaperInk(theme: InkTheme, content: @Composable () -> Unit) {
+    val colors = theme.colors
+    val mist = remember(theme) {
+        when (theme) {
+            InkTheme.Paper -> dayMist
+            InkTheme.Ink -> nightMist
+            else -> Mist(theme.night, colors)
+        }
+    }
     val family = LocalWritingFont.current
     val typography = remember(family) { writingTypography(family) }
     MaterialTheme(colorScheme = colors, typography = typography, shapes = shapes) {
         CompositionLocalProvider(LocalContentColor provides colors.onSurface, LocalMist provides mist) {
             Box(Modifier.fillMaxSize().backdrop(mist), contentAlignment = Alignment.Center) {
                 PagePaper(PaperKind.Xuan)
+                // 画在全局纸面内层，编辑器和预览的自选纸张仍在它上面。
+                ThemeSketch(theme, Modifier.align(Alignment.TopEnd).padding(top = 42.dp).width(172.dp), alpha = .09f)
                 content()
             }
         }

@@ -1,6 +1,5 @@
 package com.liulian.writing
 
-import android.app.DatePickerDialog
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -173,31 +172,10 @@ internal fun EditProfile(vm: Notebook, back: () -> Unit) {
             }
         }
     }
-    if (pickingDate)
-        DisposableEffect(context) {
-            val today = LocalDate.now()
-            val date =
-                runCatching { LocalDate.parse(birthday) }.getOrNull()?.takeIf { it <= today && it.year >= 1900 }
-                    ?: today.minusYears(20)
-            val dialog =
-                DatePickerDialog(
-                    context,
-                    { _, year, month, day ->
-                        val value = LocalDate.of(year, month + 1, day)
-                        if (value <= LocalDate.now()) birthday = value.toString()
-                    },
-                    date.year,
-                    date.monthValue - 1,
-                    date.dayOfMonth,
-                )
-            dialog.datePicker.maxDate = System.currentTimeMillis()
-            dialog.setOnDismissListener { pickingDate = false }
-            dialog.show()
-            onDispose {
-                dialog.setOnDismissListener(null)
-                dialog.dismiss()
-            }
-        }
+    if (pickingDate) BirthdayPicker(birthday, { pickingDate = false }) {
+        birthday = it.toString()
+        pickingDate = false
+    }
     if (discard)
         InkAlert(
             onDismissRequest = { discard = false },

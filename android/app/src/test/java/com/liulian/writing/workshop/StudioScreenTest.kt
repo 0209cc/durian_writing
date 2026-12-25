@@ -66,7 +66,7 @@ class StudioScreenTest {
                 if (doc == polishSkill) {
                     shot("skill-summary", true)
                     onNodeWithText("来源与许可").performClick()
-                    onNodeWithText("InkSpire Non-Commercial License", substring = true).assertIsDisplayed()
+                    onNodeWithText("GNU GENERAL PUBLIC LICENSE", substring = true).assertIsDisplayed()
                     onNodeWithText("返回").performClick()
                 }
                 onNodeWithText("关闭").assertIsDisplayed().performClick()

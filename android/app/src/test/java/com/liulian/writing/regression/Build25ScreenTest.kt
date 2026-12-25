@@ -23,6 +23,8 @@ class Build25ScreenTest {
                 onNodeWithText(tip).performClick()
             onNodeWithText("创意工坊").performClick()
             onNodeWithText("AI 拆书").performClick()
+            // 首次进入要先从磁盘异步加载书源，不能把加载帧当成空书库。
+            waitUntil(10000) { onAllNodesWithText("还没有书源").fetchSemanticsNodes().isNotEmpty() }
             onNodeWithText("还没有书源").assertIsDisplayed()
             captureScreen("study-empty")
             onNodeWithText("书源管理").performClick()
@@ -77,7 +79,7 @@ class Build25ScreenTest {
             onNodeWithText("示例站点：搜索地址需要动态生成").assertIsDisplayed()
             captureScreen("source-manager")
             onNodeWithContentDescription("返回").performClick()
-            onNodeWithText("山川").assertIsDisplayed()
+            onNodeWithText("搜索范围：山川").assertIsDisplayed()
             onNodeWithContentDescription("搜索").assertIsNotEnabled()
             input("书名或作者", "春江夜航")
             onNodeWithContentDescription("搜索").assertIsEnabled()

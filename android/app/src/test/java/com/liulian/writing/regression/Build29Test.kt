@@ -68,7 +68,7 @@ class Build29Test {
         ) { s, hits ->
             if (hits == null) failures.add(s.label)
         }
-        assertEquals(6, peak)
+        assertEquals(12, peak)
         assertEquals(12, visits.size)
         assertEquals(sources.dropLast(1).map { it.label }.toSet(), visits.toSet())
         assertEquals(listOf("源2"), failures)

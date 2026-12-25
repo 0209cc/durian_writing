@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -44,34 +45,77 @@ internal fun ReadingStatusBar() {
 @Composable
 internal fun ReadingDirectory(book: ReadingVolume, close: () -> Unit, choose: (Int) -> Unit) {
     val list = rememberLazyListState(book.position)
-    InkAlert(
-        onDismissRequest = close,
-        title = { Text("书籍目录") },
-        scrollBody = false,
-        text = {
-            LazyColumn(state = list) {
-                itemsIndexed(book.titles) { i, title ->
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    InkSheet(close, showGrip = false) {
+        // 底部弹层有独立窗口，保持正文的沉浸状态，不改宿主窗口的系统栏。
+        val view = LocalView.current
+        LaunchedEffect(view) {
+            val window = (view.parent as? DialogWindowProvider)?.window ?: return@LaunchedEffect
+            val bars = WindowCompat.getInsetsController(window, view)
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(WindowInsetsCompat.Type.statusBars())
+        }
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.74f).safeDrawingPadding()) {
+            Row(
+                Modifier.fillMaxWidth().clickable(onClickLabel = "收起目录", role = Role.Button, onClick = close)
+                    .heightIn(min = 52.dp).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(InkIcon.ChevronDown, null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                Text(
+                    book.title.ifBlank { "未命名书籍" },
+                    Modifier.weight(1f),
+                    color = colors.onSurfaceVariant,
+                    style = type.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text("共${book.titles.size}章", color = colors.onSurfaceVariant, style = type.bodySmall)
+            }
+            FormRule(Modifier.padding(horizontal = 20.dp))
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
+                itemsIndexed(book.titles, key = { i, _ -> book.local?.chapters?.get(i)?.id ?: i }) { i, title ->
                     val current = i == book.position
+                    val ink = if (current) colors.tertiary else colors.onSurface
                     Row(
                         Modifier.fillMaxWidth()
-                            .clickable { choose(i) }
-                            .heightIn(min = 48.dp)
-                            .semantics { selected = current },
+                            .clickable(role = Role.Button) { choose(i) }
+                            .semantics { selected = current }
+                            .heightIn(min = 60.dp)
+                            .padding(horizontal = 28.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("${i + 1}", style = MaterialTheme.typography.labelMedium)
-                        Text(title.ifBlank { "正文" }, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
-                        if (current) Icon(InkIcon.Bookmark, "当前章节", Modifier.size(18.dp))
-                        else if (book.online?.offline?.contains(i) == true)
-                            Text("已离线", style = MaterialTheme.typography.labelSmall)
+                        if (title.headingSplit() == null) Text("第${i + 1}章", color = ink, style = type.titleMedium)
+                        Text(
+                            title.ifBlank { "正文" }.spacedHeading(),
+                            Modifier.weight(1f),
+                            color = ink,
+                            style = type.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (book.online?.offline?.contains(i) == true)
+                            Text("已离线", style = type.bodySmall, color = colors.onSurfaceVariant)
+                        if (current) Icon(InkIcon.Check, "当前章节", Modifier.size(20.dp), tint = ink)
                     }
-                    FormRule()
+                    if (i < book.titles.lastIndex) FormRule(Modifier.padding(horizontal = 20.dp))
                 }
             }
-        },
-        confirmButton = { TextButton(close) { Text("继续阅读") } },
-    )
+            FormRule()
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 24.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(InkIcon.List, null, Modifier.size(20.dp), tint = colors.onSurface)
+                Text("书籍目录", Modifier.weight(1f).semantics { heading() }, style = type.titleMedium)
+                TextButton(close) { Text("继续阅读", style = type.titleSmall) }
+            }
+        }
+    }
 }
 
 @Composable

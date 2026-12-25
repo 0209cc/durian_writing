@@ -107,6 +107,58 @@ private fun Path.seal(seal: AtlasSeal) {
     }
 }
 
+// 以落笔点为中心的水墨纹样。整条地形共用一个 Path，命中、旋转和撤销都以这一笔为单位。
+private fun Path.terrain(mark: AtlasMark) {
+    val glyph = Path().apply {
+        when (mark.tool) {
+            AtlasTool.Ridge -> {
+                moveTo(-50f, 30f)
+                lineTo(-23f, 3f)
+                lineTo(-7f, -39f)
+                lineTo(11f, -13f)
+                lineTo(17f, -18f)
+                lineTo(37f, 20f)
+                lineTo(49f, 28f)
+                moveTo(-7f, -39f)
+                lineTo(-3f, -14f)
+                lineTo(-9f, -7f)
+                lineTo(7f, 17f)
+                moveTo(6f, -4f)
+                lineTo(19f, 18f)
+            }
+            AtlasTool.Pines -> {
+                for ((x, y) in listOf(-24f to 8f, 0f to -8f, 24f to 14f)) {
+                    moveTo(x, y - 35f)
+                    lineTo(x, y + 30f)
+                    for (tier in 0..2) {
+                        val half = 10f + tier * 4f
+                        val top = y - 32f + 15f * tier
+                        moveTo(x - half, top + 18f)
+                        lineTo(x, top)
+                        lineTo(x + half, top + 18f)
+                    }
+                }
+            }
+            AtlasTool.Dunes -> {
+                moveTo(-48f, 15f)
+                cubicTo(-20f, 13f, -24f, -37f, 13f, -15f)
+                quadTo(32f, 0f, 49f, 1f)
+                moveTo(3f, -19f)
+                quadTo(-9f, -20f, -13f, 6f)
+                moveTo(0f, 26f)
+                quadTo(19f, 7f, 34f, 20f)
+            }
+            else -> return
+        }
+    }
+    val matrix = android.graphics.Matrix()
+    mark.forEachTerrain { p, width ->
+        matrix.setScale(width / 100, width / 100)
+        matrix.postTranslate(p.x, p.y)
+        addPath(glyph, matrix)
+    }
+}
+
 private fun AtlasMark.path(): Path =
     Path().apply {
         val a = points.first()
@@ -114,6 +166,7 @@ private fun AtlasMark.path(): Path =
         val box = RectF(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y))
         val cw = Path.Direction.CW
         when (tool) {
+            AtlasTool.Ridge, AtlasTool.Pines, AtlasTool.Dunes -> terrain(this@path)
             AtlasTool.Stamp -> {
                 seal(this@path.seal)
                 transform(
@@ -177,7 +230,11 @@ private class AtlasInk(val mark: AtlasMark) {
             color = mark.color
             strokeJoin = Paint.Join.ROUND
             strokeCap = Paint.Cap.ROUND
-            strokeWidth = if (tool == AtlasTool.Stamp) mark.size * .066f else mark.size
+            strokeWidth = when {
+                tool.terrain -> mark.size * .045f
+                tool == AtlasTool.Stamp -> mark.size * .066f
+                else -> mark.size
+            }
             style =
                 when {
                     tool == AtlasTool.Text || tool == AtlasTool.Land || tool == AtlasTool.Bucket -> Paint.Style.FILL
@@ -247,7 +304,7 @@ private class AtlasInk(val mark: AtlasMark) {
             }
             else -> {
                 if (tool == AtlasTool.Erase) paint.color = paperColor
-                if (mark.points.size == 1 && tool.freehand) c.drawPoint(pivot.x, pivot.y, paint)
+                if (mark.points.size == 1 && tool.freehand && !tool.terrain) c.drawPoint(pivot.x, pivot.y, paint)
                 else c.drawPath(path, paint)
                 if (tool == AtlasTool.River && mark.size > 4f) {
                     val center =
@@ -264,10 +321,37 @@ private class AtlasInk(val mark: AtlasMark) {
     }
 }
 
+private fun AtlasGrid.path(paper: AtlasPaper) = Path().apply {
+    when (type) {
+        AtlasGridType.Off -> Unit
+        AtlasGridType.Square -> {
+            for (x in step until paper.width step step) {
+                moveTo(x.toFloat(), 0f)
+                lineTo(x.toFloat(), paper.height.toFloat())
+            }
+            for (y in step until paper.height step step) {
+                moveTo(0f, y.toFloat())
+                lineTo(paper.width.toFloat(), y.toFloat())
+            }
+        }
+        AtlasGridType.Hex -> forEachCenter(paper) { x, y ->
+            // 每格只画右侧三条边，避免公共边叠墨。
+            moveTo(x, y - hexRadius)
+            lineTo(x + step / 2f, y - hexRadius / 2)
+            lineTo(x + step / 2f, y + hexRadius / 2)
+            lineTo(x, y + hexRadius)
+        }
+    }
+}
+
 // 拖动时复用已有路径但不留存删掉的笔画或临时预览和撤销记录
 internal class AtlasRenderer {
     private val cache = IdentityHashMap<AtlasMark, AtlasInk>()
     private var last: List<AtlasMark>? = null
+    private var gridPath = Path()
+    private var lastGrid: AtlasGrid? = null
+    private var lastPaper: AtlasPaper? = null
+    private val gridPen = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     fun hit(map: AtlasMap, p: AtlasPoint, tolerance: Float): Int =
         map.marks.indexOfLast {
@@ -280,7 +364,7 @@ internal class AtlasRenderer {
         selected: Int = -1,
         draft: AtlasMark? = null,
         line: Float = 0f,
-        grid: Boolean = false,
+        grid: Boolean = map.grid.export,
     ) {
         if (map.marks !== last) {
             val previous = IdentityHashMap(cache)
@@ -301,36 +385,37 @@ internal class AtlasRenderer {
             if (index == selected) chosen = ink
         }
         if (selected == -1) preview?.draw(c, map.background)
-        if (grid) {
-            val pen =
-                Paint().apply {
-                    color = if (Color.valueOf(map.background).luminance() > .4f) 0x38273134 else 0x50ffffff
-                    strokeWidth = line * .5f
-                }
-            for (i in 80 until map.paper.width step 80) c.drawLine(i.toFloat(), 0f, i.toFloat(), h, pen)
-            for (i in 80 until map.paper.height step 80) c.drawLine(0f, i.toFloat(), w, i.toFloat(), pen)
+        if (grid && map.grid.type != AtlasGridType.Off) {
+            if (lastGrid != map.grid || lastPaper != map.paper) {
+                gridPath = map.grid.path(map.paper)
+                lastGrid = map.grid
+                lastPaper = map.paper
+            }
+            gridPen.color = if (Color.valueOf(map.background).luminance() > .4f) 0x50273134 else 0x70ffffff
+            gridPen.strokeWidth = if (line > 0f) line * .5f else 1.6f
+            c.drawPath(gridPath, gridPen)
         }
         if (line > 0f) chosen?.draw(c, map.background, line)
         c.restoreToCount(saved)
     }
 }
 
-private inline fun <T> AtlasMap.renderBitmap(block: (Bitmap) -> T): T {
+private inline fun <T> AtlasMap.renderBitmap(includeGrid: Boolean, block: (Bitmap) -> T): T {
     val bitmap = Bitmap.createBitmap(paper.width, paper.height, Bitmap.Config.ARGB_8888)
     try {
-        AtlasRenderer().draw(Canvas(bitmap), this)
+        AtlasRenderer().draw(Canvas(bitmap), this, grid = includeGrid)
         return block(bitmap)
     } finally {
         bitmap.recycle()
     }
 }
 
-internal fun AtlasMap.writePng(out: OutputStream) = renderBitmap {
+internal fun AtlasMap.writePng(out: OutputStream) = renderBitmap(grid.export) {
     check(it.compress(Bitmap.CompressFormat.PNG, 100, out))
 }
 
 internal fun AtlasMap.bucket(point: AtlasPoint, color: Int): AtlasMap {
-    val runs = renderBitmap { bitmap ->
+    val runs = renderBitmap(includeGrid = false) { bitmap ->
         val pixels = IntArray(paper.width * paper.height)
         bitmap.getPixels(pixels, 0, paper.width, 0, 0, paper.width, paper.height)
         atlasFlood(pixels, paper.width, point.x.toInt(), point.y.toInt(), color)

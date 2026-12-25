@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.AndroidClipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -86,11 +88,14 @@ internal fun Editor(
         val deskStore = remember(context) { DeskStore(context) }
         val pins = remember(context) { SlipPins(context) }
         val inputStore = remember(context) { WritingInputStore(context) }
-        var input by remember(inputStore) { mutableStateOf(inputStore.read()) }
+        var savedInput by remember(inputStore) { mutableStateOf(inputStore.read()) }
         var desk by remember { mutableStateOf(deskStore.read()) }
         var shortcuts by remember { mutableStateOf(shortcutStore.read()) }
         var editingShortcut by rememberSaveable { mutableStateOf<String?>(null) }
         var panel by rememberSaveable { mutableStateOf<EditorPanel?>(null) }
+        // 临时排版只属于本次面板和当前章节，不随配置变化或关闭面板保留。
+        var previewInput by remember(panel, chapter.id) { mutableStateOf<WritingInput?>(null) }
+        val input = previewInput ?: savedInput
         val close = { panel = null }
         val back: () -> Unit = {
             focus.clearFocus()
@@ -106,7 +111,7 @@ internal fun Editor(
         val names = remember(book.cards, darkPaper) { CharacterNames(book.cards, darkPaper) }
         val faces = rememberFaces(names.portraits)
         key(chapter.id) {
-            val buffer = rememberSaveable(saver = EditorBuffer.saver(chapter.body)) { EditorBuffer(chapter.body) }
+            val buffer = rememberChapterBuffer(book.id, chapter)
             SideEffect { buffer.sync(chapter.body) }
             val requester = remember { FocusRequester() }
             var titleFocused by remember { mutableStateOf(false) }
@@ -182,11 +187,12 @@ internal fun Editor(
             val colors = MaterialTheme.colorScheme
             val mark = highlight
             val bodyText = buffer.value.text
-            val marked =
-                remember(bodyText, names, faces, input.indent, input.linePercent, input.paragraphPercent) {
-                    val result = names.render(bodyText, faces.keys, bodyText.manuscriptText(input.indent))
-                    result.copy(display = result.display.withParagraphSpacing(input))
-                }
+            val rendered = remember(bodyText, names, faces, input.indent) {
+                names.render(bodyText, faces.keys, bodyText.manuscriptText(input.indent))
+            }
+            val marked = remember(rendered, input.linePercent, input.paragraphPercent) {
+                rendered.copy(display = rendered.display.withParagraphSpacing(input))
+            }
             val fieldLayout = remember { mutableStateOf<TextLayoutResult?>(null) }
             val bodyScroll = rememberScrollState()
             val transformation =
@@ -350,84 +356,86 @@ internal fun Editor(
                                 )
                             }
                         }
-                    // 键盘弹出可能改变布局但不能重建正在输入的文本框
-                    if (
-                        titleFocused ||
-                            (!slipFocused &&
-                                ((!compact && (shown == null || pageHeight >= 462.dp)) ||
-                                    (pageHeight >= 332.dp && !searching && shown == null)))
-                    ) {
-                        ChapterTitleField(
-                            chapter,
-                            session,
-                            Modifier.fillMaxWidth().padding(horizontal = gutter),
-                            focusChanged = { titleFocused = it },
-                        )
-                    }
-                    val style =
-                        MaterialTheme.typography.bodyLarge.copy(
-                            color = colors.onSurface,
-                            fontFamily = LocalWritingFont.current,
-                            fontSize = size.sp,
-                            lineHeight = input.lineHeight(size),
-                            lineHeightStyle = manuscriptLineStyle,
-                        )
-                    var bodyFocused by remember { mutableStateOf(false) }
-                    val below = (bodyScroll.viewportSize * (input.belowPercent / 100f)).roundToInt()
-                    val tail = with(LocalDensity.current) { below.toDp() }
-                    FollowCaret(
-                        bodyScroll,
-                        fieldLayout.value,
-                        marked.display,
-                        selected,
-                        below,
-                        bodyFocused || mark != null,
-                    )
-                    val em = with(LocalDensity.current) { style.fontSize.toPx() }
-                    val caret =
-                        remember(fieldLayout.value, marked, selected, em, colors.primary) {
-                            manuscriptCaret(fieldLayout.value, marked.display, selected, em, colors.primary)
+                    // 标题和正文共用一个滚动容器，键盘改变窗口高度时也不重建输入框。
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(bodyScroll)) {
+                        val topGap = minOf(input.topDp.dp, pageHeight * .16f)
+                        var headerHeight by remember { mutableIntStateOf(-1) }
+                        val showTitle = titleFocused || (!slipFocused &&
+                            ((!compact && (shown == null || pageHeight >= 462.dp)) ||
+                                (pageHeight >= 332.dp && !searching && shown == null)))
+                        Box(Modifier.fillMaxWidth().onSizeChanged { headerHeight = it.height }.padding(bottom = topGap)) {
+                            if (showTitle) ChapterTitleField(
+                                chapter,
+                                session,
+                                Modifier.fillMaxWidth().padding(horizontal = gutter),
+                                focusChanged = { titleFocused = it },
+                            )
                         }
-                    val systemClipboard = LocalClipboard.current
-                    val paste = remember(systemClipboard) { ManuscriptClipboard(systemClipboard) }
-                    CompositionLocalProvider(LocalClipboard provides paste) {
-                        BasicTextField(
-                            value = buffer.value,
-                            readOnly = chapter.finalized,
-                            visualTransformation = transformation,
-                            onValueChange = { next ->
-                                if (searching && next.selection != buffer.value.selection) close()
-                                if (chapter.finalized) revise(next)
-                                else commit { buffer.type(next, input, paste.consumePaste()) }
-                            },
-                            modifier =
-                                Modifier.weight(1f)
-                                    .align(Alignment.CenterHorizontally)
-                                    .fillMaxWidth(input.widthPercent / 100f)
-                                    .focusRequester(requester)
-                                    .onFocusChanged { bodyFocused = it.isFocused }
-                                    .padding(top = minOf(input.topDp.dp, pageHeight * .16f))
-                                    .verticalScroll(bodyScroll)
-                                    .heightIn(min = with(LocalDensity.current) { bodyScroll.viewportSize.toDp() })
-                                    .padding(bottom = tail)
-                                    .inlinePortraits(marked, faces, bodyScroll, fieldLayout)
-                                    .semantics { contentDescription = "章节正文" },
-                            onTextLayout = { fieldLayout.value = it },
-                            textStyle = style,
-                            cursorBrush = caret,
-                            decorationBox = { field ->
-                                Box(Modifier.fillMaxSize(), propagateMinConstraints = true) {
-                                    if (buffer.value.text.isEmpty()) {
-                                        Text(
-                                            input.prefix + "写下这一章的第一句…",
-                                            style = style,
-                                            color = colors.onSurfaceVariant,
-                                        )
-                                    }
-                                    field()
-                                }
-                            },
+                        val style =
+                            MaterialTheme.typography.bodyLarge.copy(
+                                color = colors.onSurface,
+                                fontFamily = LocalWritingFont.current,
+                                fontSize = size.sp,
+                                lineHeight = input.lineHeight(size),
+                                lineHeightStyle = manuscriptLineStyle,
+                            )
+                        var bodyFocused by remember { mutableStateOf(false) }
+                        val below = (bodyScroll.viewportSize * (input.belowPercent / 100f)).roundToInt()
+                        val tail = with(LocalDensity.current) { below.toDp() }
+                        FollowCaret(
+                            bodyScroll,
+                            fieldLayout.value,
+                            marked.display,
+                            selected,
+                            below,
+                            headerHeight,
+                            bodyFocused || mark != null || input.belowPercent != savedInput.belowPercent,
                         )
+                        val em = with(LocalDensity.current) { style.fontSize.toPx() }
+                        val caret =
+                            remember(fieldLayout.value, marked, selected, em, colors.primary) {
+                                manuscriptCaret(fieldLayout.value, marked.display, selected, em, colors.primary)
+                            }
+                        val systemClipboard = LocalClipboard.current
+                        val paste = remember(systemClipboard) { (systemClipboard as? AndroidClipboard)?.let(::ManuscriptClipboard) }
+                        CompositionLocalProvider(LocalClipboard provides (paste ?: systemClipboard)) {
+                            BasicTextField(
+                                value = buffer.value,
+                                readOnly = chapter.finalized,
+                                visualTransformation = transformation,
+                                onValueChange = { next ->
+                                    if (searching && next.selection != buffer.value.selection) close()
+                                    if (chapter.finalized) revise(next)
+                                    else commit { buffer.type(next, input, paste?.consumePaste() == true) }
+                                },
+                                modifier =
+                                    Modifier.align(Alignment.CenterHorizontally)
+                                        .fillMaxWidth(input.widthPercent / 100f)
+                                        .focusRequester(requester)
+                                        .onFocusChanged { bodyFocused = it.isFocused }
+                                        .heightIn(min = with(LocalDensity.current) {
+                                            (bodyScroll.viewportSize - headerHeight).coerceAtLeast(0).toDp()
+                                        })
+                                        .padding(bottom = tail)
+                                        .inlinePortraits(marked, faces, bodyScroll, fieldLayout, headerHeight)
+                                        .semantics { contentDescription = "章节正文" },
+                                onTextLayout = { fieldLayout.value = it },
+                                textStyle = style,
+                                cursorBrush = caret,
+                                decorationBox = { field ->
+                                    Box(Modifier.fillMaxSize(), propagateMinConstraints = true) {
+                                        if (buffer.value.text.isEmpty()) {
+                                            Text(
+                                                input.prefix + "写下这一章的第一句…",
+                                                style = style,
+                                                color = colors.onSurfaceVariant,
+                                            )
+                                        }
+                                        field()
+                                    }
+                                },
+                            )
+                        }
                     }
                     if (searching) {
                         EditorFind(
@@ -511,19 +519,20 @@ internal fun Editor(
                     WritingInputPanel(
                         input,
                         {
-                            input = it
+                            savedInput = it
                             inputStore.write(it)
                         },
                         close,
                     )
                 EditorPanel.Typesetting ->
                     EditorTypesetting(
-                        input,
-                        {
-                            input = it
+                        savedInput,
+                        preview = { previewInput = it },
+                        change = {
+                            savedInput = it
                             inputStore.write(it)
                         },
-                        close,
+                        close = close,
                     )
                 EditorPanel.Preview -> EditorPreview(book, size, input, close)
                 EditorPanel.Shortcuts -> EditorShortcuts(shortcuts, editShortcut, close)
@@ -639,24 +648,29 @@ private fun FollowCaret(
     display: TransformedText,
     selection: TextRange,
     below: Int,
+    headerHeight: Int,
     active: Boolean,
 ) {
-    if (!active || layout == null || layout.layoutInput.text.text != display.text.text) return
+    var restoring by remember(scroll) { mutableStateOf(selection.end > 0) }
+    if ((!active && !restoring) || layout == null || layout.layoutInput.text.text != display.text.text) return
     val height = scroll.viewportSize
     val offset = display.offsetMapping.originalToTransformed(selection.end)
-    LaunchedEffect(scroll, layout, offset, height, below) {
-        if (height <= 0 || offset !in 0..layout.layoutInput.text.length) return@LaunchedEffect
+    LaunchedEffect(scroll, layout, offset, height, below, headerHeight, active) {
+        if (height <= 0 || headerHeight < 0 || offset !in 0..layout.layoutInput.text.length) return@LaunchedEffect
+        // 等待底部留白参与测量；只定位一次，不请求焦点，也不干预之后的手动翻阅。
+        if (restoring) withFrameNanos { }
         val rect = layout.getCursorRect(offset)
-        val top = rect.top.toInt()
-        val bottom = kotlin.math.ceil(rect.bottom).toInt()
+        val top = headerHeight + rect.top.toInt()
+        val bottom = headerHeight + kotlin.math.ceil(rect.bottom).toInt()
         val space = below.coerceAtMost((height - (bottom - top)).coerceAtLeast(0))
         val target =
             when {
                 top < scroll.value -> top
                 bottom + space > scroll.value + height -> minOf(top, bottom + space - height)
-                else -> return@LaunchedEffect
+                else -> scroll.value
             }
-        scroll.scrollTo(target.coerceIn(0, scroll.maxValue))
+        if (target != scroll.value) scroll.scrollTo(target.coerceIn(0, scroll.maxValue))
+        restoring = false
     }
 }
 

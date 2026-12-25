@@ -22,7 +22,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 
-private const val repository = "0209cc/Novel-Android"
+private const val repository = "0209cc/durian_writing"
 private const val projectUrl = "https://github.com/$repository"
 private val updates by lazy { OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).followRedirects(false).build() }
 
@@ -64,6 +64,16 @@ fun About() {
     var checking by remember { mutableStateOf(false) }
     var result by rememberSaveable { mutableStateOf("") }
     var showStar by rememberSaveable { mutableStateOf(true) }
+    var license by rememberSaveable { mutableStateOf(false) }
+    if (license) {
+        val terms = remember { context.assets.open("GPL-3.0.txt").bufferedReader().use { it.readText() } }
+        InkAlert(
+            onDismissRequest = { license = false },
+            title = { Text("GPL-3.0-only") },
+            text = { Secondary("榴莲写作自有代码采用 GNU GPL 第三版，不提供担保。第三方组件与素材保留各自许可。\n\n$terms") },
+            confirmButton = { TextButton({ license = false }) { Text("关闭") } },
+        )
+    }
     fun open(path: String = "") {
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(projectUrl + path)))
@@ -92,6 +102,7 @@ fun About() {
             }
         }
         Text("书稿保存在本机。使用 AI 时，相关内容会发送给所选模型。", style = MaterialTheme.typography.bodyMedium)
+        TextButton({ license = true }) { Text("开源许可 · GPL-3.0-only") }
         if (showStar)
             PaperPanel(Modifier.fillMaxWidth(), 12) {
                 Row(

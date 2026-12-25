@@ -55,6 +55,7 @@ internal fun Modifier.inlinePortraits(
     images: Map<String, ImageBitmap>,
     scroll: ScrollState,
     layout: State<TextLayoutResult?>,
+    headerHeight: Int,
 ): Modifier {
     if (images.isEmpty()) return this
     return drawWithContent {
@@ -62,7 +63,7 @@ internal fun Modifier.inlinePortraits(
         val text = layout.value ?: return@drawWithContent
         val slots = marked.faces
         if (slots.isEmpty() || text.layoutInput.text.text != marked.display.text.text) return@drawWithContent
-        val top = scroll.value.toFloat()
+        val top = (scroll.value - headerHeight).toFloat()
         val from = text.getLineStart(text.getLineForVerticalPosition(top))
         val end = text.getLineEnd(text.getLineForVerticalPosition(top + scroll.viewportSize))
         val index = slots.binarySearchBy(from) { it.offset }

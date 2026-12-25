@@ -35,7 +35,10 @@ internal class CompletionStream(private val nanoTime: () -> Long = System::nanoT
 
     fun push(data: String, progress: (String) -> Unit) {
         val packet = JSONObject(data)
-        packet.optJSONObject("usage")?.let { usage = it }
+        packet.modelUsage()?.let { update ->
+            val previous = usage
+            if (previous == null) usage = update else previous.mergeUsage(update)
+        }
         if (packet.has("error")) throw IOException("模型返回错误")
         val choice = packet.optJSONArray("choices")?.optJSONObject(0) ?: return
         if (!choice.isNull("finish_reason")) finish = choice.getString("finish_reason")

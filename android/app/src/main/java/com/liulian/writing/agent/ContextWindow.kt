@@ -14,24 +14,24 @@ data class TurnUsage(
     val reports: Int = 0,
     val calls: Int = 0,
     val last: Int = 0,
+    // 只用明确报告缓存的输入做分母。cacheKnown 仍表示所有输入的缓存均已知，兼容旧版存档。
+    val cacheInput: Long = if (cacheKnown) input else 0,
+    val outputReports: Int = reports,
 ) {
     fun record(response: JSONObject): TurnUsage {
-        val u = response.optJSONObject("usage")
-        val n = u?.optInt("prompt_tokens", -1) ?: -1
-        val out = u?.optInt("completion_tokens", -1) ?: -1
-        if (n < 0 || out < 0) return copy(calls = calls + 1, last = 0)
-        val hit =
-            u?.optJSONObject("prompt_tokens_details")?.optLong("cached_tokens", -1L)
-                ?: u?.optLong("prompt_cache_hit_tokens", -1L)
-                ?: -1L
+        val usage = response.modelUsage()?.tokenCounts() ?: return copy(calls = calls + 1, last = 0)
+        val total = input + usage.input
+        val covered = cacheInput + if (usage.cached != null) usage.input else 0
         return TurnUsage(
-            input + n,
-            output + out,
-            cached + hit.coerceIn(0L, n.toLong()),
-            (reports == 0 || cacheKnown) && hit >= 0,
-            reports + 1,
-            calls + 1,
-            n,
+            input = total,
+            output = output + (usage.output ?: 0),
+            cached = cached + (usage.cached ?: 0),
+            cacheKnown = covered > 0 && covered == total,
+            reports = reports + 1,
+            calls = calls + 1,
+            last = usage.input,
+            cacheInput = covered,
+            outputReports = outputReports + if (usage.output != null) 1 else 0,
         )
     }
 
@@ -44,20 +44,30 @@ data class TurnUsage(
             .put("reports", reports)
             .put("calls", calls)
             .put("last", last)
+            .put("cacheInput", cacheInput)
+            .put("outputReports", outputReports)
 }
 
-internal fun JSONObject?.usageStats() =
-    if (this == null) TurnUsage()
-    else
-        TurnUsage(
-            optLong("in"),
-            optLong("out"),
-            optLong("cache"),
-            optBoolean("known"),
-            optInt("reports"),
-            optInt("calls"),
-            optInt("last"),
-        )
+internal fun JSONObject?.usageStats(): TurnUsage {
+    if (this == null) return TurnUsage()
+    val input = optLong("in").coerceAtLeast(0)
+    val reports = optInt("reports").coerceAtLeast(0)
+    // 旧版混合统计保留了命中数，却没记对应的输入；不能把它算进今后的命中率。
+    val covered = optLong("cacheInput", if (optBoolean("known")) input else 0L)
+    val cached = optLong("cache", -1L)
+    val valid = covered in 1..input && cached in 0..covered
+    return TurnUsage(
+        input = input,
+        output = optLong("out").coerceAtLeast(0),
+        cached = if (valid) cached else 0,
+        cacheKnown = valid && covered == input,
+        reports = reports,
+        calls = optInt("calls").coerceAtLeast(reports),
+        last = optInt("last").coerceAtLeast(0),
+        cacheInput = if (valid) covered else 0,
+        outputReports = optInt("outputReports", reports).coerceIn(0, reports),
+    )
+}
 
 // 按文字种类粗估并留些余量而不模拟具体模型的分词方式
 internal fun tokensOf(s: String): Int = roundedTokens(tokenUnits(s))

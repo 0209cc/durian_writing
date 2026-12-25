@@ -40,7 +40,7 @@ internal class StudySession : ViewModel() {
     var rankedSearch by mutableStateOf<RankedBook?>(null)
     var query by mutableStateOf("")
     var results by mutableStateOf(emptyList<StudyHit>())
-    var searchPages by mutableStateOf<StudySearchPages?>(null)
+    val lookup = BookSearch(this)
     var target by mutableStateOf<Book?>(null)
     var offset by mutableIntStateOf(0)
     var total by mutableIntStateOf(0)
@@ -107,9 +107,8 @@ internal class StudySession : ViewModel() {
     }
 
     fun search() {
-        searchPages = null
-        results = emptyList()
-        work("正在检索全部启用书源") { searchAll() }
+        error = ""
+        lookup.start()
     }
 
     fun start(next: StudyPlan, route: Route) {
@@ -144,7 +143,10 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
     val resolver = context.contentResolver
     LaunchedEffect(s) {
         withContext(Dispatchers.IO) { s.catalog.load(context) }
-        launch { s.reader.attach(context) }
+        launch {
+            s.reader.attach(context)
+            s.lookup.probe()
+        }
         s.ranking.attach(context)
     }
     if (!s.catalog.loaded) {
@@ -152,6 +154,8 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
         return
     }
     val focus = LocalFocusManager.current
+    val searchList = rememberLazyListState()
+    val rankingList = rememberLazyListState()
     val busy = s.task != null
     val book = s.target
     val plan = s.plan
@@ -168,12 +172,17 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
                 s.reader.leave()
                 s.error = ""
             }
+            s.lookup.detailKey != null && s.tab == 0 -> s.lookup.show(null)
             s.rankedSearch != null && s.tab == 0 -> {
+                s.lookup.clear()
                 s.rankedSearch = null
                 s.tab = 1
                 s.error = ""
             }
-            else -> back()
+            else -> {
+                s.lookup.stop()
+                back()
+            }
         }
     }
     BackHandler(onBack = leave)
@@ -214,6 +223,14 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
             vm.notify("已加入书架，未更改当前作品")
         }
     }
+    val reading = s.reader.entry.takeIf { book == null }
+    val chapter = s.reader.chapter
+    val volume = s.reader.localVolume ?: remember(reading) { reading?.let(::ReadingVolume) }
+    if (!s.catalog.managing && volume != null && chapter != null) {
+        ReadingStatusBar()
+        key(volume.key) { PagedChapter(s.reader, volume, chapter, !busy, vm::notify) }
+        return
+    }
     Column(
         Modifier.widthIn(max = 680.dp).fillMaxSize().padding(horizontal = PaperSpace.section),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -222,16 +239,12 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
             SourceManager(s)
             return@Column
         }
-        val reading = s.reader.entry.takeIf { book == null }
-        val chapter = s.reader.chapter
-        val volume = s.reader.localVolume ?: remember(reading) { reading?.let(::ReadingVolume) }
-        if (volume != null && chapter != null) {
-            // 翻章只换正文，不重复开关系统状态栏。
-            ReadingStatusBar()
-            key(volume.key, volume.position) { PagedChapter(s.reader, volume, chapter, !busy, vm::notify) }
-            return@Column
-        }
-        HomeHeader(reading?.hit?.title ?: if (plan != null || saved != null) "拆书笔记" else "AI 拆书", leave)
+        val detail = if (book == null && reading == null && s.tab == 0) s.lookup.detail else null
+        HomeHeader(reading?.hit?.title ?: when {
+            detail != null -> "作品详情"
+            plan != null || saved != null -> "拆书笔记"
+            else -> "AI 拆书"
+        }, leave)
         if (busy) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(s.status, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 2)
@@ -250,6 +263,10 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
             ReadingDesk(s.reader, reading, !busy, vm::notify)
             return@Column
         }
+        if (detail != null) {
+            SearchBookDetail(s, detail, !busy)
+            return@Column
+        }
         key(book?.id, plan != null, s.tab) {
             var raw by rememberSaveable { mutableStateOf(false) }
             val live =
@@ -258,7 +275,11 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
                 else null
             val report = saved ?: live
             val showNotes = raw || report == null || !report.complete
-            val list = rememberLazyListState()
+            val list = when {
+                book == null && s.tab == 0 -> searchList
+                book == null && s.tab == 1 -> rankingList
+                else -> rememberLazyListState()
+            }
             val scope = rememberCoroutineScope()
             LazyColumn(
                 Modifier.fillMaxSize(),

@@ -466,16 +466,16 @@ private fun RecordEntry(
 }
 
 @Composable
-internal fun KnowledgeList(book: Book, view: StoryView, save: (Book) -> Unit) {
+internal fun KnowledgeList(book: Book, view: StoryView, save: (Book) -> Unit, font: Int = 18) {
     var edit by remember { mutableStateOf<Knowledge?>(null) }
+    var reading by remember(book.id) { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     val data = book.story
-    val matches =
-        remember(book, query) {
-            book.visibleKnowledge().filter {
-                it.title.contains(query.trim(), true) || it.content.contains(query.trim(), true)
-            }
-        }
+    val visible = remember(data.knowledge, book.current, book.chapters) { book.visibleKnowledge() }
+    val volumes = remember(visible) { visible.referenceVolumes() }
+    val references = remember(volumes, query) { volumes.filter { it.matches(query.trim()) } }
+    val matches = remember(visible, query) { visible.filter { it.sourceTitle.isBlank() && it.matchesMaterial(query.trim()) } }
+    val count = matches.size + references.size
     fun commit(list: List<Knowledge>) {
         save(book.copy(story = data.copy(knowledge = list)))
         edit = null
@@ -502,7 +502,7 @@ internal fun KnowledgeList(book: Book, view: StoryView, save: (Book) -> Unit) {
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (query.isBlank()) "本章可见 · ${matches.size} 条" else "找到 ${matches.size} 条资料",
+                    if (query.isBlank()) "本章可见 · $count 条" else "找到 $count 条资料",
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium,
                     fontFamily = LocalWritingFont.current,
@@ -510,7 +510,7 @@ internal fun KnowledgeList(book: Book, view: StoryView, save: (Book) -> Unit) {
                 CreateButton("新增资料", { edit = Knowledge("", "", book.chapter.id) })
             }
         }
-        if (matches.isEmpty())
+        if (count == 0)
             item {
                 Column(
                     Modifier.fillMaxWidth().padding(top = 44.dp),
@@ -531,11 +531,19 @@ internal fun KnowledgeList(book: Book, view: StoryView, save: (Book) -> Unit) {
                     if (query.isBlank()) Hint("点「新增资料」记下地理、风俗或人物小传。") else TextButton({ query = "" }) { Text("查看全部资料") }
                 }
             }
+        items(references, key = { "reference:${it.title}" }) { volume ->
+            Entry(volume.title, "参考小说 · ${volume.chapters.size} 章", volume.chapters.first().chapterLabel) {
+                reading = volume.title
+            }
+        }
         items(matches) { note ->
             val start = (note.content.indexOf(query.trim(), ignoreCase = true) - 30).coerceAtLeast(0)
             val excerpt = note.content.substring(start, minOf(start + 180, note.content.length))
             Entry(note.title, view.index(note.chapterId)?.let { "第 ${it + 1} 章起" } ?: "全书可见", excerpt) { edit = note }
         }
+    }
+    volumes.firstOrNull { it.title == reading }?.let { volume ->
+        MaterialReader(book, font, save, { reading = null }, reference = volume, initialSearch = query.trim())
     }
     edit?.let { entry ->
         val exists = entry in data.knowledge
@@ -551,10 +559,8 @@ internal fun KnowledgeList(book: Book, view: StoryView, save: (Book) -> Unit) {
                 TextButton(onClick = { global = !global }) { Text(if (global) "限定章节" else "设为全书") }
             }
             SaveActions(exists, title.isNotBlank() && content.isNotBlank(), { commit(data.knowledge - entry) }) {
-                commit(
-                    (data.knowledge - entry) +
-                        entry.copy(title = title.trim(), content = content, chapterId = if (global) null else from)
-                )
+                save(book.updateMaterial(entry.copy(title = title.trim(), content = content, chapterId = if (global) null else from)))
+                edit = null
             }
         }
     }

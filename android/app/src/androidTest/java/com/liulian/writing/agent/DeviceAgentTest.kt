@@ -21,7 +21,14 @@ class DeviceAgentTest {
         }
         println(harness.logs.joinToString("\n"))
         assertTrue(harness.logs.toString(), harness.available && harness.active)
-        assertTrue(harness.sessionLogs.toString(), harness.sessionLogs.any { "turn/end completed" in it })
+        assertTrue(harness.logs.toString(), harness.logs.any { "turn/end completed" in it })
+        if (harness.supported) {
+            assertNotEquals(harness.logs.toString(), RuntimeMode.Embedded, harness.mode)
+            assertTrue(harness.logs.toString(), harness.logs.any { "stdout │ dsh: writing ready" in it })
+            assertTrue(harness.logs.any { "stderr │ dsh " in it })
+            assertTrue(harness.logs.contains("[exit 0]"))
+            assertFalse(harness.logs.any { "小舟靠岸" in it || "DSH/1" in it })
+        }
         val restored = Harness(app, this)
         restored.restore()
         assertTrue(restored.active)
@@ -31,7 +38,7 @@ class DeviceAgentTest {
             while (restored.progress.isNotBlank()) kotlinx.coroutines.delay(100)
         }
         assertTrue(restored.logs.toString(), restored.problem.isEmpty() && restored.active)
-        assertTrue(restored.sessionLogs.any { "tool/call read_chapter" in it })
+        assertTrue(restored.logs.any { "tool/call read_chapter" in it })
         val prefs = Extensions(skills = listOf(SkillDoc("观察", "检查", "找出叙事视角", true)))
         Vault(app, extensions = true).store(prefs.encode())
         assertEquals(prefs, readExtensions(app))

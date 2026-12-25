@@ -2,6 +2,7 @@ package com.liulian.writing
 
 import java.io.File
 import java.util.UUID
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -11,6 +12,79 @@ class AtlasTest {
     @get:Rule val temp = TemporaryFolder()
     private val a = AtlasPoint(120.5f, 52.75f)
     private val b = AtlasPoint(320.5f, 152.75f)
+
+    @Test
+    fun terrainIsOneEditableStrokeWithEventIndependentSpacing() {
+        fun samples(mark: AtlasMark) = buildList {
+            mark.forEachTerrain { p, width -> add(p to width) }
+        }
+        val start = AtlasPoint(0f, 0f)
+        val end = AtlasPoint(352f, 0f)
+        val terrain = AtlasTool.entries.filter { it.terrain }
+        assertEquals(3, terrain.size)
+        for (tool in terrain) {
+            val mark = AtlasMark(tool, listOf(start, end), size = 100f)
+            val sampled = samples(mark)
+            assertEquals(5, sampled.size)
+            assertEquals(sampled, samples(mark.copy(points = listOf(start, start, end * .5f, end))))
+            assertEquals(listOf(start to 100f), samples(mark.copy(points = listOf(start))))
+            val turn = mark.copy(points = listOf(start, AtlasPoint(48f, 0f), AtlasPoint(48f, 60f)))
+            assertEquals(AtlasPoint(48f, 40f), samples(turn).last().first)
+            val map = AtlasMap("山海")
+            val history = AtlasHistory(map)
+            history.push(map.copy(marks = listOf(mark)))
+            history.undo()
+            assertEquals(map, history.current)
+            history.redo()
+            assertEquals(mark, AtlasMap.decode(history.current.encode()).marks.single())
+        }
+    }
+
+    @Test
+    fun gridIsOptionalInOldMapsAndUndoableInNewMaps() {
+        val map = AtlasMap("舆图", marks = listOf(AtlasMark(AtlasTool.Stamp, listOf(a))))
+        val old = JSONObject(map.encode()).apply { remove("grid") }
+        assertEquals(map, AtlasMap.decode(old.toString()))
+        val configured = map.copy(grid = AtlasGrid(AtlasGridType.Hex, 120, snap = true, export = true))
+        assertEquals(configured, AtlasMap.decode(configured.encode()))
+        val history = AtlasHistory(map)
+        history.push(configured)
+        history.undo()
+        assertEquals(AtlasGrid(), history.current.grid)
+        history.redo()
+        assertEquals(configured, history.current)
+        old.put("grid", JSONObject().put("type", "unsupported").put("step", 0))
+        val recovered = AtlasMap.decode(old.toString())
+        assertEquals(AtlasGridType.Off, recovered.grid.type)
+        assertEquals(40, recovered.grid.step)
+        assertEquals(map.marks, recovered.marks)
+    }
+
+    @Test
+    fun snappingUsesVisibleCentersNotFreehandAndRespectsPaperEdges() {
+        val square = AtlasGrid(AtlasGridType.Square, snap = true)
+        val hex = square.copy(type = AtlasGridType.Hex)
+        val paper = AtlasPaper.Landscape
+        assertEquals(AtlasPoint(120f, 40f), square.align(a, paper, AtlasTool.Stamp))
+        val odd = hex.align(AtlasPoint(82f, 112f), paper, AtlasTool.Line)
+        assertEquals(80f, odd.x, .001f)
+        assertEquals(2.5f * hex.hexRadius, odd.y, .001f)
+        for (tool in AtlasTool.entries.filter { it.freehand || it == AtlasTool.Bucket }) {
+            assertEquals(a, hex.align(a, paper, tool))
+        }
+        assertEquals(a, hex.copy(snap = false).align(a, paper, AtlasTool.Text))
+        for (format in AtlasPaper.entries) {
+            val corner = AtlasPoint(format.width.toFloat(), format.height.toFloat())
+            for (grid in listOf(square, hex)) {
+                val centers = buildList {
+                    grid.forEachCenter(format) { x, y -> add(AtlasPoint(x, y)) }
+                }.filter { it.inside(format) }
+                val aligned = grid.align(corner, format, AtlasTool.Text)
+                assertTrue(aligned in centers)
+                assertEquals(centers.minOf { it.distance(corner) }, aligned.distance(corner), .001f)
+            }
+        }
+    }
 
     @Test
     fun everyDrawingKindRoundTripsWithItsEditableAttributes() {

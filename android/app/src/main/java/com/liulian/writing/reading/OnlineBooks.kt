@@ -127,7 +127,6 @@ private class Catalog(val folder: File, val directory: StudyDirectory, val versi
         if (rows[index].url.isEmpty()) throw StudyError("单页正文缺失，请刷新目录")
         val chapter =
             if (directory.hit.fromRank) {
-                delay(850)
                 directory.fanqieChapter(rows[index], fetch).also { if (it.body.requiresWebFont()) font.ensure() }
             } else directory.chapter(index, fetch)
         currentCoroutineContext().ensureActive()
@@ -141,6 +140,27 @@ internal class OnlineStore(private val root: File, private val fetch: StudyFetch
     @Volatile private var recent: Catalog? = null
 
     private fun folder(hit: StudyHit) = root.resolve(fingerprint(hit.storageKey))
+
+    // 搜索预检不写书架，不下载单页正文。只短暂保留几份目录，打开时免去重复请求。
+    private val previews = linkedMapOf<StudyHit, StudyDirectory>()
+
+    suspend fun preview(hit: StudyHit): StudyDirectory = withContext(Dispatchers.IO) {
+        if (hit.source.searchOnly || hit.source.toc.isBlank()) throw StudyError("没有可核对的目录")
+        var remaining = 4_000_000
+        var pages = 0
+        val directory = studyDirectory(hit) { url, limit ->
+            if (++pages > 6 || remaining <= 0) throw StudyError("请打开作品查看完整目录")
+            fetch(url, minOf(limit, remaining)).also { remaining -= it.length }
+        }
+        ensureActive()
+        if (directory.rows.size <= 5000) synchronized(previews) {
+            previews[directory.hit] = directory
+            while (previews.size > 4) previews.remove(previews.keys.first())
+        }
+        directory
+    }
+
+    fun resetPreviews() = synchronized(previews) { previews.clear() }
 
     suspend fun webFace(entry: OnlineEntry, chapter: Chapter): android.graphics.Typeface? =
         withContext(Dispatchers.IO) {
@@ -217,7 +237,12 @@ internal class OnlineStore(private val root: File, private val fetch: StudyFetch
         val old = catalog(dir)
         if (!refresh && old.rows.isNotEmpty()) return old
         val hit = old.directory.hit
-        val fresh = if (hit.fromRank) hit.fanqieDirectory(fetch) else studyDirectory(hit, fetch)
+        val preview = synchronized(previews) { previews.remove(hit) }
+        val fresh = when {
+            hit.fromRank -> hit.fanqieDirectory(fetch)
+            !refresh && preview != null -> preview
+            else -> studyDirectory(hit, fetch)
+        }
         // 单页作品没有各章链接所以先把全部正文写到新版本再切换目录
         val book = Catalog(dir, StudyDirectory(fresh.hit, fresh.rows, fresh.pages), uid())
         var staged = 0
@@ -338,6 +363,39 @@ internal class OnlineStore(private val root: File, private val fetch: StudyFetch
             val indices = range ?: book.rows.indices
             if (indices.isEmpty() || indices.first < 0 || indices.last >= book.rows.size) throw StudyError("请检查起止章节")
             if (range != null) book.checkIndex(entry, range.first)
+            if (entry.hit.fromRank) {
+                // 网络请求不占用目录锁。按章序提交，更新目录或移除作品后，旧请求不能再落盘。
+                val pending = indices.filterNot { book.files[it].isFile }
+                var completed = 0
+                for (batch in pending.chunked(3)) {
+                    ensureActive()
+                    stage("读取公开正文 · ${completed + 1}/${pending.size}")
+                    coroutineScope {
+                        val pages = batch.mapIndexed { slot, i ->
+                            async {
+                                delay(slot * 120L)
+                                try {
+                                    book.directory.fanqieChapter(book.rows[i], fetch)
+                                } catch (e: StudyError) {
+                                    throw StudyError("第 ${i + 1} 章：${e.message}。已下载章节保留，可继续下载。")
+                                }
+                            }
+                        }
+                        batch.forEachIndexed { slot, i ->
+                            val part = pages[slot].await()
+                            dir.lock().withLock {
+                                val active = currentBook()
+                                if (part.body.requiresWebFont()) active.font.ensure()
+                                ensureActive()
+                                if (!active.files[i].isFile) active.files[i].atomicText(part.body)
+                            }
+                            completed++
+                        }
+                    }
+                    if (completed < pending.size) delay(350)
+                }
+                return@withContext dir.lock().withLock { currentBook().entry() }
+            }
             for (i in indices) {
                 ensureActive()
                 if (book.files[i].isFile) continue

@@ -19,6 +19,7 @@ internal class MemoryTasks(
     private val errors = mutableStateMapOf<Key, String>()
     private val scans = mutableStateMapOf<String, ScanState>()
     private val scanJobs = mutableMapOf<String, Job>()
+    val working get() = running.isNotEmpty() || scanJobs.isNotEmpty()
     // 同本书已取消的请求要等真正结束后才算空闲而不同的书可以同时处理
     private val locks = mutableMapOf<String, Mutex>()
 

@@ -11,6 +11,7 @@ import java.io.File
 import kotlinx.coroutines.*
 
 internal enum class WritingFace(val label: String) {
+    WenKai("霞鹜文楷"),
     Serif("内置宋体"),
     System("跟随系统"),
     Local("导入字体"),
@@ -23,11 +24,19 @@ internal enum class PaperMotion(val label: String) {
     Ripples("水纹"),
 }
 
-internal enum class Ambience(val label: String) {
+// 枚举名同时是已保存的音源标识，保留原有四项以兼容旧偏好。
+internal enum class Ambience(val label: String, @androidx.annotation.RawRes val recording: Int? = null) {
     Off("静音"),
     Rain("细雨"),
     Wind("松风"),
     Sea("潮汐"),
+    Surf("白浪逐沙", R.raw.ambient_surf),
+    Rainfall("闲时听雨", R.raw.ambient_rainfall),
+    Wheat("风吹麦浪", R.raw.ambient_wheat),
+    Birds("林间鸟语", R.raw.ambient_birds),
+    Campfire("暖意篝火", R.raw.ambient_campfire),
+    Crickets("夏夜虫鸣", R.raw.ambient_crickets),
+    Brook("潺潺流溪", R.raw.ambient_brook),
 }
 
 internal class AtmosphereStore(private val context: Context, private val scope: CoroutineScope) {
@@ -40,15 +49,16 @@ internal class AtmosphereStore(private val context: Context, private val scope: 
     val hasFont
         get() = imported != null
 
-    var face by mutableStateOf(WritingFace.entries.find { it.name == initial["face"] } ?: WritingFace.Serif)
+    var face by mutableStateOf(WritingFace.entries.find { it.name == initial["face"] } ?: WritingFace.WenKai)
         private set
 
     val family
         get() =
             when (face) {
+                WritingFace.WenKai -> WenKai
                 WritingFace.Serif -> Song
                 WritingFace.System -> FontFamily.Default
-                WritingFace.Local -> imported ?: Song
+                WritingFace.Local -> imported ?: WenKai
             }
 
     var loading by mutableStateOf(false)
@@ -122,7 +132,7 @@ internal class AtmosphereStore(private val context: Context, private val scope: 
     private fun removeCopy() {
         check(!file.exists() || file.delete())
         imported = null
-        selectFace(if (face == WritingFace.Local) WritingFace.Serif else face)
+        selectFace(if (face == WritingFace.Local) WritingFace.WenKai else face)
     }
 
     fun removeFont() = fontOperation("无法移除字体副本，请重试。") { removeCopy() }
@@ -137,19 +147,27 @@ internal class AtmosphereStore(private val context: Context, private val scope: 
         prefs.edit { putBoolean("reduced", value) }
     }
 
+    var soundRetry by mutableIntStateOf(0)
+        private set
+
     fun selectSound(value: Ambience) {
+        if (value == sound && soundError.isNotEmpty()) soundRetry++
         soundError = ""
+        if (sound == value) return
         sound = value
         prefs.edit { putString("sound", value.name) }
     }
 
     fun adjustVolume(value: Int) {
-        volume = value.coerceIn(0, 100)
+        val next = value.coerceIn(0, 100)
+        if (next == volume) return
+        if (next == 0) soundError = ""
+        volume = next
         prefs.edit { putInt("volume", volume) }
     }
 }
 
-internal val LocalWritingFont: ProvidableCompositionLocal<FontFamily> = compositionLocalOf { Song }
+internal val LocalWritingFont: ProvidableCompositionLocal<FontFamily> = compositionLocalOf { WenKai }
 internal val LocalAtmosphere = staticCompositionLocalOf<AtmosphereStore?> { null }
 
 // 原生画布沿用默认字形，选用本地字体时复用 Compose 已加载的字面。

@@ -11,10 +11,11 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 
 // 不同用途的模型和扩展各自保存凭据以免相互覆盖
-internal class Vault(app: android.content.Context, images: Boolean = false, extensions: Boolean = false) {
+internal class Vault(app: android.content.Context, images: Boolean = false, extensions: Boolean = false, search: Boolean = false) {
     private val prefs =
         app.getSharedPreferences(
             when {
+                search -> "search-service"
                 extensions -> "extensions"
                 images -> "image-model"
                 else -> "models"
@@ -23,6 +24,7 @@ internal class Vault(app: android.content.Context, images: Boolean = false, exte
         )
     private val alias =
         when {
+            search -> "novel.search.v1"
             extensions -> "novel.extensions.v1"
             images -> "novel.image.v1"
             else -> "novel.model.v1"

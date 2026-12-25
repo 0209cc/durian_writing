@@ -67,22 +67,35 @@ class ModelClient internal constructor(private val route: Route, transport: OkHt
 
     fun stop() = http.dispatcher.cancelAll()
 
+    @Volatile private var usageRejected = false
+
     suspend fun request(json: String, progress: (String) -> Unit): String =
         withContext(Dispatchers.IO) {
             // 审稿等入口可能从主线程进来，长文和图片的 JSON 转换也放到后台做。
             val request = route.body(json)
-            if (url.host == "api.openai.com" || url.host == "api.deepseek.com")
-                request.put("stream_options", JSONObject().put("include_usage", true))
-            val body = request.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-            val call = http.newCall(Request.Builder().url(url).headers(headers).post(body).build())
-            awaitReply(call, json, progress)
+            val options = request.optJSONObject("stream_options") ?: JSONObject()
+            val askUsage = !usageRejected && !options.has("include_usage")
+            if (askUsage) request.put("stream_options", options.put("include_usage", true))
+            suspend fun send(canFallback: Boolean): String? {
+                val body = request.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+                val call = http.newCall(Request.Builder().url(url).headers(headers).post(body).build())
+                return awaitReply(call, json, progress, canFallback)
+            }
+            send(askUsage) ?: run {
+                // 只撤回本次自动添加的参数。成功但无用量、网络失败或中途断流都不重发。
+                usageRejected = true
+                options.remove("include_usage")
+                if (options.length() == 0) request.remove("stream_options")
+                checkNotNull(send(false))
+            }
         }
 
     private suspend fun awaitReply(
         call: Call,
         json: String,
         progress: (String) -> Unit,
-    ): String = suspendCancellableCoroutine { future ->
+        canFallback: Boolean,
+    ): String? = suspendCancellableCoroutine { future ->
         future.invokeOnCancellation { call.cancel() }
         if (!future.isActive) return@suspendCancellableCoroutine
         fun fail(msg: String) {
@@ -95,6 +108,10 @@ class ModelClient internal constructor(private val route: Route, transport: OkHt
 
                 override fun onResponse(call: Call, response: Response) {
                     response.use {
+                        if (canFallback && (it.code == 400 || it.code == 422)) {
+                            val reason = runCatching { response.peekBody(4096).string().lowercase() }.getOrNull().orEmpty()
+                            if ("stream_options" in reason || "include_usage" in reason) return future.resume(null)
+                        }
                         if (!it.isSuccessful)
                             return fail(
                                 when (it.code) {

@@ -8,7 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.AndroidClipboard
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -229,8 +229,8 @@ internal fun TextFieldValue.smartCommit(next: TextFieldValue, input: WritingInpu
     return writingKey(key.toString(), input)
 }
 
-// 只在执行粘贴时读取剪贴板而不在打字时反复检查
-internal class ManuscriptClipboard(private val delegate: Clipboard) : Clipboard by delegate {
+// 选字菜单通过 AndroidClipboard 查询原生管理器。保留这个接口，只标记真正的粘贴读取。
+internal class ManuscriptClipboard(private val delegate: AndroidClipboard) : AndroidClipboard by delegate {
     private var pasting = false
 
     override suspend fun getClipEntry() = delegate.getClipEntry().also { pasting = it != null }

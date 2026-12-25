@@ -21,12 +21,13 @@ private data class MaterialEntry(
     val title: String,
     val note: Knowledge? = null,
     val picture: Illustration? = null,
+    val reference: ReferenceVolume? = null,
     val memoId: String? = null,
     val chapterMemo: Boolean = false,
     val caption: String = "",
 )
 
-private val materialTypes = listOf("全部类型", "文字", "图片", "灵感便签")
+private val materialTypes = listOf("全部类型", "文字", "图片", "灵感便签", "参考小说")
 
 internal data class MaterialMemo(val id: String, val title: String, val text: String, val ink: Int, val chapter: String?)
 
@@ -112,8 +113,10 @@ internal fun Materials(
                     }
                 }
         }
+    val knowledge = remember(book.story.knowledge, book.current, book.chapters) { book.visibleKnowledge() }
+    val volumes = remember(knowledge) { knowledge.referenceVolumes() }
     val entries =
-        remember(book.story.knowledge, book.current, book.chapters, book.images, book.memos, query, filter, byName) {
+        remember(knowledge, book.chapters, book.images, book.memos, query, filter, byName) {
             val q = query.trim()
             val values = buildList {
                 if (filter == 0 || filter == 3) {
@@ -133,12 +136,17 @@ internal fun Materials(
                 }
                 if (filter == 0 || filter == 2)
                     book.images
-                        .filter { it.name.contains(q, true) }
-                        .forEach { add(MaterialEntry(it.name, picture = it)) }
+                        .filter { it.matchesMaterial(q) }
+                        .forEach {
+                            add(MaterialEntry(it.displayTitle, picture = it, caption = it.description.trim().ifBlank { "图片 · 本地预览" }))
+                        }
+                if (filter == 0 || filter == 4)
+                    volumes.filter { it.matches(q) }.forEach {
+                        add(MaterialEntry(it.title, reference = it, caption = "参考小说 · ${it.chapters.size} 章"))
+                    }
                 if (filter == 0 || filter == 1)
-                    book
-                        .visibleKnowledge()
-                        .filter { it.title.contains(q, true) || it.content.contains(q, true) }
+                    knowledge
+                        .filter { it.sourceTitle.isBlank() && it.matchesMaterial(q) }
                         .forEach { add(MaterialEntry(it.title, note = it)) }
             }
             if (byName) values.sortedBy { it.title.lowercase() } else values
@@ -206,7 +214,14 @@ internal fun Materials(
                             color = c.onSurfaceVariant,
                         )
                     }
-                items(entries) { entry ->
+                items(entries, key = {
+                    when {
+                        it.picture != null -> "image:${it.picture.id}"
+                        it.reference != null -> "reference:${it.title}"
+                        it.note != null -> "text:${it.note.id}"
+                        else -> "memo:${it.chapterMemo}:${it.memoId}"
+                    }
+                }) { entry ->
                     Row(
                         Modifier.fillMaxWidth()
                             .clickable {
@@ -216,36 +231,40 @@ internal fun Materials(
                                     panel = "detail"
                                 }
                             }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (entry.picture != null)
                             CoverImage(
                                 entry.picture.image,
-                                Modifier.size(44.dp).clip(MaterialTheme.shapes.small),
+                                Modifier.size(72.dp).clip(MaterialTheme.shapes.small),
                             )
                         else
                             Icon(
-                                if (entry.memoId != null) InkIcon.Lightbulb else InkIcon.FileText,
+                                when {
+                                    entry.memoId != null -> InkIcon.Lightbulb
+                                    entry.reference != null -> InkIcon.BookMarked
+                                    else -> InkIcon.FileText
+                                },
                                 null,
                                 Modifier.size(44.dp)
                                     .background(c.surfaceContainer, MaterialTheme.shapes.small)
                                     .padding(9.dp),
                                 c.primary,
                             )
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 entry.title,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
-                                entry.note?.let { "文字 · ${it.content.editorCount()} 字" } ?: entry.caption.ifEmpty { "图片 · 本地预览" },
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                entry.note?.let { "文字 · ${it.content.editorCount()} 字" } ?: entry.caption,
+                                maxLines = if (entry.picture != null) 2 else 1, overflow = TextOverflow.Ellipsis,
                                 color = c.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = if (entry.picture != null) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
                             )
                         }
                         Icon(InkIcon.ChevronRight, null, tint = c.outline)
@@ -279,7 +298,7 @@ internal fun Materials(
                     open(Page.Chat)
                 }
             }
-        "knowledge" -> BookDetail("知识库", book, close) { KnowledgeList(book, StoryView(book), vm::edit) }
+        "knowledge" -> BookDetail("知识库", book, close) { KnowledgeList(book, StoryView(book), vm::edit, vm.library.font) }
         "add" ->
             PaperSheet("添加到《${book.title}》", close) {
                 ToolGrid(columns = 3) {
@@ -291,8 +310,7 @@ internal fun Materials(
                         showMemo(note.id, false)
                     }
                     tile(InkIcon.SquarePen, "新建文字素材", "从本章开始供写作助手检索") {
-                        selected = null
-                        panel = "detail"
+                        panel = "new"
                     }
                     tile(InkIcon.FolderOpen, "知识库") { panel = "knowledge" }
                     tile(InkIcon.NotebookText, "作品设定") { panel = "setting" }
@@ -308,72 +326,29 @@ internal fun Materials(
                     }
                 }
             }
-        "detail" ->
-            PaperSheet(if (selected == null) "新建文字素材" else "素材详情", close) {
-                val item = selected
-                if (item?.picture != null) {
-                    Text(item.title)
-                    CoverImage(item.picture.image, Modifier.height(280.dp).fillMaxWidth())
-                    InkButton(
-                        {
-                            vm.edit(book.copy(coverImage = item.picture.image))
-                            close()
-                            vm.notify("已设为本书封面")
-                        },
-                        Modifier.fillMaxWidth(),
-                    ) {
-                        Text("设为本书封面")
-                    }
-                } else {
-                    val note = remember { item?.note ?: Knowledge("", "", book.chapter.id) }
-                    var title by remember { mutableStateOf(note.title) }
-                    var text by remember { mutableStateOf(note.content) }
-                    PaperField(
-                        title,
-                        { title = it },
-                        Modifier.fillMaxWidth(),
-                        label = { Text("素材标题") },
-                        singleLine = true,
-                    )
-                    PaperField(
-                        text,
-                        { text = it },
-                        Modifier.fillMaxWidth(),
-                        label = { Text("素材内容") },
-                        minLines = 5,
-                        maxLines = 10,
-                    )
-                    InkButton(
-                        {
-                            val entry = note.copy(title = title.trim(), content = text)
-                            vm.edit(
-                                book.copy(
-                                    story = book.story.copy(knowledge = listOf(entry) + (book.story.knowledge - note))
-                                )
-                            )
-                            close()
-                            filter = 0
-                            query = ""
-                        },
-                        Modifier.fillMaxWidth(),
-                        enabled = title.isNotBlank() && text.isNotBlank(),
-                    ) {
-                        Text("保存素材")
-                    }
-                }
-                if (item != null) TextButton(onClick = { panel = "delete" }) { Text("删除素材", color = c.error) }
-            }
-        "delete" ->
-            selected?.let { item ->
-                Confirm("删除这份素材？", "不会删除正文或原始文件。", close) {
-                    vm.edit(
-                        book.copy(
-                            images = book.images.filterNot { it == item.picture },
-                            story = book.story.copy(knowledge = book.story.knowledge.filterNot { it == item.note }),
-                        )
-                    )
+        "new" ->
+            PaperSheet("新建文字素材", close) {
+                var title by remember { mutableStateOf("") }
+                var text by remember { mutableStateOf("") }
+                PaperField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("素材标题") }, singleLine = true)
+                PaperField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text("素材内容") }, minLines = 5, maxLines = 10)
+                InkButton({
+                    vm.edit(book.updateMaterial(Knowledge(title.trim(), text, book.chapter.id)))
                     close()
-                }
+                    filter = 0
+                    query = ""
+                }, Modifier.fillMaxWidth(), enabled = title.isNotBlank() && text.isNotBlank()) { Text("保存素材") }
+            }
+        "detail" ->
+            selected?.let { item ->
+                MaterialReader(
+                    book, vm.library.font, vm::edit, close,
+                    imageId = item.picture?.id,
+                    noteId = item.note?.id,
+                    reference = volumes.firstOrNull { it.title == item.reference?.title },
+                    initialSearch = query.trim(),
+                    onCover = { vm.notify("已设为本书封面") },
+                )
             }
     }
 }

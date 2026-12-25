@@ -505,9 +505,11 @@ private fun ChannelEditor(vm: Notebook, original: Provider, close: () -> Unit) {
                             scope.launch {
                                 try {
                                     val list = route.fetchModels()
+                                    vm.harness.modelListing(route, list.size)
                                     if (endpoint.trim() != route.endpoint) return@launch
                                     if (list.isEmpty()) message = "没有找到模型，请手动添加" else fetched = list
                                 } catch (e: IOException) {
+                                    vm.harness.modelListing(route, null)
                                     message = e.message.orEmpty()
                                 } finally {
                                     fetching = false

@@ -26,11 +26,15 @@ class AtmosphereTest {
     @Test
     fun defaultsAndPersistedChoices() = runBlocking {
         val store = AtmosphereStore(app, this)
-        assertSame(Song, store.family)
+        assertSame(WenKai, store.family)
+        assertEquals("霞鹜文楷", store.face.label)
+        assertSame(WenKai, writingTypography(store.family).bodyLarge.fontFamily)
         assertEquals(PaperMotion.Off, store.motion)
         assertEquals(Ambience.Off, store.sound)
         store.selectFace(WritingFace.Local)
-        assertEquals(WritingFace.Serif, store.face)
+        assertEquals(WritingFace.WenKai, store.face)
+        store.selectFace(WritingFace.Serif)
+        assertSame(Song, AtmosphereStore(app, this).family)
         store.selectFace(WritingFace.System)
         store.selectMotion(PaperMotion.Rain)
         store.reduceMotion(true)
@@ -109,7 +113,7 @@ class AtmosphereTest {
         restored.removeFont()
         settle()
         assertFalse(restored.hasFont)
-        assertSame(Song, restored.family)
+        assertSame(WenKai, restored.family)
         assertFalse(File(app.noBackupFilesDir, "writing-font.sfnt").exists())
         assertFalse(AtmosphereStore(app, this).hasFont)
     }
@@ -155,7 +159,7 @@ class AtmosphereSamplesTest {
         assertArrayEquals(silent, block(Ambience.Off, 100))
         val audible =
             Ambience.entries
-                .filterNot { it == Ambience.Off }
+                .filter { it != Ambience.Off && it.recording == null }
                 .map { scene ->
                     assertArrayEquals(silent, block(scene, 0))
                     val full = block(scene, 100)

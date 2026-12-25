@@ -15,11 +15,14 @@ import org.json.JSONObject
 private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
 class Notebook(private val app: Application) : AndroidViewModel(app) {
+    internal val workspace = WritingWorkspace(app)
     internal val paper = PaperStore(app, viewModelScope)
     internal val harness = Harness(app, viewModelScope)
     private val vault = Vault(app)
     private val file = AtomicFile(File(app.filesDir, "library.json"))
-    private val queue = Channel<Library>(Channel.CONFLATED)
+    private data class SaveRequest(val snapshot: Library, val restored: CompletableDeferred<Unit>? = null)
+    private val queue = Channel<SaveRequest>(Channel.CONFLATED)
+    private var restoring = false
     private val events = Channel<String>(Channel.BUFFERED)
     val notices = events.receiveAsFlow()
     var library by mutableStateOf(Library())
@@ -86,13 +89,24 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         reload()
         // 即使页面已经关闭也要把排队的内容保存完
         writer.launch {
-            for (snapshot in queue) {
-                saveError =
-                    runCatching {
-                        val bytes = snapshot.encode().toByteArray()
-                        file.writeAtomically { it.write(bytes) }
+            for ((snapshot, restored) in queue) {
+                val written = runCatching {
+                    val bytes = snapshot.encode().toByteArray()
+                    if (restored == null) file.writeAtomically { it.write(bytes) }
+                    else {
+                        // AtomicFile.finishWrite 失败时可能只写日志，恢复时必须拿到明确的提交结果。
+                        val staging = File.createTempFile("restore-", ".tmp", app.filesDir)
+                        try {
+                            staging.outputStream().use { it.write(bytes); it.fd.sync() }
+                            java.nio.file.Files.move(staging.toPath(), file.baseFile.toPath(),
+                                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                        } finally {
+                            staging.delete()
+                        }
                     }
-                        .isFailure
+                }
+                saveError = written.isFailure
+                restored?.let { result -> written.fold({ result.complete(Unit) }, { result.completeExceptionally(it) }) }
             }
         }
     }
@@ -128,7 +142,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun save(value: Library = library, now: Boolean = false) {
-        if (!ready) return
+        if (!ready || restoring) return
         if (value.book.id != book.id || value.book.chat.id != book.chat.id) {
             if (busy) return notify("请先停止生成再切换作品或对话")
             error = ""
@@ -140,22 +154,47 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         library = value
         pending?.cancel()
         if (now) {
-            queue.trySend(value)
+            queue.trySend(SaveRequest(value))
             writingLog.flush(app)
         } else
             pending = viewModelScope.launch {
                 delay(450)
-                queue.trySend(value)
+                queue.trySend(SaveRequest(value))
                 writingLog.flush(app)
             }
     }
 
     private var pending: Job? = null
 
+    // 与自动保存走同一队列，提交期间禁止生命周期回调将旧快照排到恢复之后。
+    internal suspend fun restoreBackup(value: Library) = withContext(Dispatchers.Main.immediate) {
+        check(ready && !busy && !importing && incoming == null && !memories.working && !restoring)
+        pending?.cancel()
+        restoring = true
+        busy = true
+        try {
+            withContext(NonCancellable) {
+                val result = CompletableDeferred<Unit>()
+                queue.trySend(SaveRequest(value, result)).getOrThrow()
+                result.await()
+                library = value
+                error = ""
+                fileToSave = null
+                exporting = null
+            }
+        } catch (e: Exception) {
+            queue.trySend(SaveRequest(library))
+            throw e
+        } finally {
+            restoring = false
+            busy = false
+        }
+    }
+
     override fun onCleared() {
         client?.stop()
         if (ready) {
-            queue.trySend(library)
+            if (!restoring) queue.trySend(SaveRequest(library))
             writingLog.flush(app)
         }
         queue.close()
@@ -381,7 +420,9 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
 
     private fun launchTurn(snapshot: Book, submitted: Book, prompt: String, review: ReviewTask? = null) {
         val model = route
-        val prefs = library.style
+        val options = workspace.options(snapshot.id)
+        val prefs = if (options.instructions.isBlank()) library.style else
+            "本书要求：${options.instructions}\n通用偏好：${library.style}"
         val http = ModelClient(model)
         client = http
         busy = true
@@ -424,17 +465,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                 answer =
                     withTimeout(30 * 60_000L) {
                         fun progress(step: String) = update {
-                            val label =
-                                when (step) {
-                                    "MCP · todo_write" -> "更新任务清单"
-                                    "MCP · subagent" -> "收到子代理回复"
-                                    "MCP · write_book" -> "已确认作品改动"
-                                    "MCP · list_books" -> "查阅书架"
-                                    "MCP · trash_books" -> "处理作品回收请求"
-                                    "MCP · restore_books" -> "处理作品恢复请求"
-                                    else -> step
-                                }
-                            steps = steps + label
+                            steps = steps + stepTitle(step)
                         }
                         suspend fun complete(request: String, stream: Boolean): String {
                             if (stream) update { partial = "" }
@@ -480,6 +511,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                     shelfReceipt = receipt
                                     progress(receipt)
                                 },
+                                options.access,
                             ) { child ->
                                 progress("委派 · ${child.name}")
                                 val body = JSONObject(child.followUpInput(model))
@@ -516,6 +548,8 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                             model.model,
                                             shelf,
                                             desk,
+                                            options,
+                                            workspace.tools(snapshot),
                                         )
                                     )
                             }
@@ -579,6 +613,13 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                 }
             } finally {
                 http.stop()
+                if (error.isEmpty() && outputs.isNotEmpty()) {
+                    val receipt = withContext(NonCancellable + Dispatchers.IO) {
+                        workspace.output.publish(snapshot.id, outputs)
+                    }
+                    steps = steps + receipt
+                    notify(receipt)
+                }
                 val result =
                     if (shelfReceipt.isNotEmpty() && error.isNotEmpty()) "$shelfReceipt\n$error"
                     else answer.ifBlank { partial }

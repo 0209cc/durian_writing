@@ -39,7 +39,10 @@ fun Book.json(local: Boolean = false) =
             JSONObject().put("id", note.id).put("title", note.title).put("text", note.text)
                 .apply { if (note.ink != DEFAULT_MEMO_INK) put("memoInk", note.ink) }
         })
-        .put("images", images.jsonRows { JSONObject().put("name", it.name).put("image", it.image).put("id", it.id) })
+        .put("images", images.jsonRows {
+            JSONObject().put("name", it.name).put("image", it.image).put("id", it.id)
+                .put("title", it.title).put("description", it.description)
+        })
         .put(
             "removed",
             removed.jsonRows {
@@ -52,6 +55,7 @@ fun Book.json(local: Boolean = false) =
         .put("current", current)
         .put("notes", notes)
         .put("trash", trash)
+        .apply { if (local && trash && trashedAt > 0L) put("trashedAt", trashedAt) }
         .put("folder", folder)
         .apply { if (local && shelfWorkspace) put("shelfWorkspace", true) }
         .put(
@@ -192,11 +196,12 @@ fun parseBook(o: JSONObject, fresh: Boolean = false): Book {
         o.optString("blurb"),
         o.optString("coverImage"),
         o.optJSONArray("images")?.objects().orEmpty().map {
-            Illustration(it.getString("name"), it.getString("image"), id(it))
+            Illustration(it.getString("name"), it.getString("image"), id(it), it.optString("title"), it.optString("description"))
         },
         cards.map { it.copy(id = cardMap.getValue(it.id)) },
         autoMemory = o.optBoolean("autoMemory", true),
         shelfWorkspace = !fresh && o.optBoolean("shelfWorkspace"),
+        trashedAt = if (!fresh && o.optBoolean("trash")) o.optLong("trashedAt").coerceAtLeast(0L) else 0L,
         memos = o.optJSONArray("memos")?.objects().orEmpty().map {
             LooseMemo(id(it), it.optString("title"), it.optString("text"), it.memoInkIndex())
         }.also { notes -> require(notes.map { it.id }.distinct().size == notes.size) { "便签编号重复" } },
@@ -212,7 +217,7 @@ fun decodeLibrary(text: String): Library {
     return Library(
         books,
         o.optInt("font", 18).coerceIn(14, 26),
-        o.optInt("theme").coerceIn(0, 2),
+        InkTheme.fromId(o.optInt("theme")).id,
         o.optString("style"),
         folders,
         o.optString("author"),

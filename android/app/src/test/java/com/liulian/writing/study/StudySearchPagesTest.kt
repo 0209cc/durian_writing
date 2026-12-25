@@ -94,21 +94,26 @@ class StudySearchPagesTest {
         pages.accept(second, listOf(b))
         assertEquals(mapOf(first to 1), pages.pending)
         pages.accept(first, listOf(partial, author, other, a, a))
-        assertEquals(listOf(a, other, author, partial), pages.results())
-        assertEquals(listOf(a, b), pages.versions(a))
+        assertEquals(listOf(other, author, partial), pages.results())
+        assertEquals(listOf(other, a, b), pages.versions(a))
+        assertEquals(2, pages.rows().first().sourceCount)
+        pages.verified(b, 200)
+        assertEquals(b, pages.results().first())
+        assertEquals(listOf(b, other, a), pages.versions(a))
         assertEquals(mapOf(first to 2), pages.pending)
         pages.accept(first, listOf(a))
         assertTrue(pages.pending.isEmpty())
-        assertEquals(4, pages.size)
+        assertEquals(3, pages.size)
     }
 
     @Test
-    fun missingAuthorsNeverMergeAndRankingCanMatchOnLaterPage() {
+    fun missingAuthorsShareOneRowWithoutLosingLinksAndRankStillRequiresAuthor() {
         val a = StudyHit(first, "https://a.example/1", "夜航", "")
         val b = a.copy(url = "https://a.example/2")
         val pages = StudySearchPages(listOf(first), "夜航", null)
         pages.accept(first, listOf(a, b))
-        assertEquals(listOf(a, b), pages.results())
+        assertEquals(listOf(a), pages.results())
+        assertEquals(listOf(a, b), pages.versions(a))
         val rank = RankedBook(RankLink(1, "/page/1", ""), "夜航", "小舟", "", "", emptyList(), "")
         val exact = StudySearchPages(listOf(first), "夜航", rank)
         exact.accept(first, listOf(a))

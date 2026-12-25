@@ -1,6 +1,7 @@
 package com.liulian.writing
 
 import android.app.Application
+import android.os.SystemClock.elapsedRealtime
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,12 +15,15 @@ import org.json.JSONObject
 
 private const val release = "0.3.0-rc.3"
 private const val archiveHash = "79be87e47b71f10ba5d05a6d67471de0183dc54432703b25c52417bca53d2993"
-private const val build = "$release-n24-4-$archiveHash"
-private const val legacyBuild = "$release-n24-3-$archiveHash"
+private const val build = "$release-n24-5-$archiveHash"
+private val legacyBuilds = setOf("$release-n24-3-$archiveHash", "$release-n24-4-$archiveHash")
+private const val cli = "node_modules/@deepseek-ai/dsh/lib/bin.js"
+private val profileFiles = listOf("agent.mjs", "bridge.mjs", "openai.mjs", "book.mjs", "cordis.patch.yml", "package.json")
+private val turnDirectory = Regex("turn-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
 internal enum class RuntimeMode(val title: String) {
-    Node("Node.js 24"),
-    Interpreter("Node.js · 无 JIT"),
+    Node("DSH CLI · Node 24"),
+    Interpreter("DSH CLI · 无 JIT"),
     Embedded("QuickJS · 内嵌"),
 }
 
@@ -43,10 +47,9 @@ internal suspend fun selectRuntime(
     error("No runtime")
 }
 
-private const val loopDir = "node_modules/@deepseek-ai/dsh-agent-loop/lib"
 private const val checkText = "小舟靠岸"
 
-/** 直接启动内置引擎而不调用命令行或开启本地服务或临时下载 */
+/** 用官方 CLI 加载写作配置，不启动 Web 服务。QuickJS 仅作轻量运行时。 */
 internal class Harness(private val app: Application, private val scope: CoroutineScope) {
     // 安装包里的脚本在进程内不会变化，只读一次。每轮仍用新的 QuickJS 环境，不复用书稿和对话。
     private val bundledAgent by lazy { app.assets.open("agent.js").bufferedReader().use { it.readText() } }
@@ -66,11 +69,14 @@ internal class Harness(private val app: Application, private val scope: Coroutin
     var fallback by mutableStateOf(prefs.getBoolean("fallback", true))
         private set
 
-    var logs by mutableStateOf(emptyList<String>())
-        private set
+    private val console = EngineConsole()
+    val logs get() = console.rows
+    private fun terminal(line: String) = console.append(line)
+    private fun log(event: String) = console.appendApp(event)
 
-    var sessionLogs by mutableStateOf(emptyList<String>())
-        private set
+    fun modelListing(route: Route, count: Int?) {
+        log(modelListingLine(route.modelsUrl(), count))
+    }
 
     var mode by mutableStateOf(RuntimeMode.Embedded)
         private set
@@ -89,22 +95,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
             }
         }
 
-    @Synchronized
-    private fun log(event: String) {
-        logs = (logs + "${java.time.LocalTime.now().withNano(0)}  $event").takeLast(100)
-    }
-
-    @Synchronized
-    private fun runtimeLog(line: String) {
-        sessionLogs = (sessionLogs + "${java.time.LocalTime.now().withNano(0)}  $line").takeLast(180)
-    }
-
-    private fun quickJsEvent(raw: String) = runtimeLog(quickJsEventLine(raw))
-
-    private fun nodeDiagnostic(line: String) {
-        runtimeLog(line)
-        log(line)
-    }
+    private fun quickJsEvent(raw: String) = terminal(quickJsEventLine(raw))
 
     fun setStartup(value: Boolean) {
         autoStart = value
@@ -174,41 +165,51 @@ internal class Harness(private val app: Application, private val scope: Coroutin
     private fun intact(dir: File, candidate: RuntimeMode = mode): Boolean {
         if (File(dir, "installed").readText() != build) return false
         return if (candidate == RuntimeMode.Embedded) File(dir, "agent.js").isFile
-        else
-            listOf(
-                    "bridge.mjs",
-                    "book.mjs",
-                    "openai.mjs",
-                    "agent.mjs",
-                    "$loopDir/novel.mjs",
-                    "node_modules/@deepseek-ai/dsh/package.json",
-                )
-                .all { File(dir, it).isFile }
+        else (profileFiles + cli + "node_modules/@deepseek-ai/dsh/package.json").all { File(dir, it).isFile }
     }
 
     private fun copyBridge(dir: File) {
-        for (name in listOf("agent.mjs", "bridge.mjs", "openai.mjs", "book.mjs")) {
+        for (name in profileFiles) {
             app.assets.open("bridge/$name").use { input -> File(dir, name).outputStream().use { input.copyTo(it) } }
         }
     }
 
     fun restore() {
+        val start = elapsedRealtime()
+        log("Android ${android.os.Build.VERSION.SDK_INT} · ${android.os.Build.SUPPORTED_ABIS.firstOrNull()} · Harness $release")
+        runCatching {
+            val power = app.getSystemService(android.os.PowerManager::class.java)
+            val network = app.getSystemService(android.net.ConnectivityManager::class.java)
+            val notifications = app.getSystemService(android.app.NotificationManager::class.java)
+            val battery = if (power.isIgnoringBatteryOptimizations(app.packageName)) "off" else "on"
+            val saver = when (network.restrictBackgroundStatus) {
+                android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED -> "off"
+                android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_WHITELISTED -> "exempt"
+                android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED -> "on"
+                else -> "unknown"
+            }
+            val alerts = if (notifications.areNotificationsEnabled()) "on" else "off"
+            log("background policy: battery optimization $battery, data saver $saver, notifications $alerts")
+            val dns = network.getLinkProperties(network.activeNetwork)?.dnsServers?.size
+            log("network: DNS servers=${dns ?: "unknown"}, metered=${network.isActiveNetworkMetered}")
+        }.onFailure { log("background policy: unavailable") }
         if (!installed.exists() && previous.exists()) previous.renameTo(installed)
         available =
             runCatching {
                     val marker = File(installed, "installed")
-                    if (marker.isFile && marker.readText() == legacyBuild && supported) {
-                        copyBridge(installed)
-                        File(installed, "mode").writeText(RuntimeMode.Node.name)
+                    mode = RuntimeMode.valueOf(File(installed, "mode").readText())
+                    if (marker.isFile && marker.readText() in legacyBuilds) {
+                        if (mode != RuntimeMode.Embedded && supported) copyBridge(installed)
                         marker.writeText(build)
                     }
-                    mode = RuntimeMode.valueOf(File(installed, "mode").readText())
+                    // 清理 Android 上次强制终止时未能退出的私有会话。
+                    installed.listFiles()?.filter { turnDirectory.matches(it.name) }?.forEach { cleanTurn(it) }
                     (supported || mode == RuntimeMode.Embedded) && intact(installed)
                 }
                 .getOrDefault(false)
         active = available && autoStart
-        log(if (available) "环境完整 · Harness $release" else "本机环境未就绪")
-        log(if (active) "已启用 · ${mode.title}" else "轻量模式 · QuickJS")
+        log("startup: prepare ${elapsedRealtime() - start} ms, installed=$available, autoStart=$autoStart")
+        log(if (active) "runtime: ${mode.title} · 按需启动" else "runtime: QuickJS · 轻量模式")
         if (!available && prefs.getBoolean("enabled", false)) {
             problem = "本地环境已更新或不完整，请重新安装。"
             show = true
@@ -259,11 +260,13 @@ internal class Harness(private val app: Application, private val scope: Coroutin
             }
         }
         copyBridge(staging)
-        // 入口只提供插件所以要把原有的执行循环单独开放给应用使用
-        val lib = File(staging, loopDir)
-        File(lib, "index.js")
-            .copyTo(File(lib, "novel.mjs"), overwrite = true)
-            .appendText("\nexport { ReactLoopAgent, inboxProjectionDefinition }\n")
+    }
+
+    private fun cleanTurn(folder: File) {
+        if (turnDirectory.matches(folder.name) && (folder.parentFile == installed || folder.parentFile == staging) &&
+            folder.exists() && folder.canonicalFile == folder.absoluteFile && !folder.deleteRecursively()) {
+            log("临时会话清理失败，将在下次启动重试")
+        }
     }
 
     fun install() {
@@ -321,7 +324,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                problem = if (progress.startsWith("自检")) "两种运行时均未通过自检，请查看安装诊断。" else "安装失败，请检查可用空间后重试。"
+                problem = if (progress.startsWith("自检")) "运行时未通过自检，请查看日志。" else "安装失败，请检查可用空间后重试。"
             } finally {
                 if (problem.isNotEmpty()) log(problem)
                 progress = ""
@@ -428,11 +431,11 @@ internal class Harness(private val app: Application, private val scope: Coroutin
         val flags =
             if (candidate == RuntimeMode.Interpreter) listOf("--jitless", "--v8-pool-size=1", "--no-node-snapshot")
             else emptyList()
+        val turn = java.util.UUID.randomUUID().toString()
+        val args = flags + listOf("--import", "./bridge.mjs", cli, "--profile", "writing")
         val builder =
             ProcessBuilder(
-                    listOf(native.path, "--preload", libs, "$path/libnovel_node.so", "--no-warnings") +
-                        flags +
-                        "bridge.mjs"
+                    listOf(native.path, "--preload", libs, "$path/libnovel_node.so") + args
                 )
                 .directory(dir)
         builder.environment().apply {
@@ -440,13 +443,16 @@ internal class Harness(private val app: Application, private val scope: Coroutin
             put("HOME", root.path)
             put("TMPDIR", app.cacheDir.path)
             put("UV_USE_IO_URING", "0")
+            put("WRITING_TURN", turn)
         }
+        val start = elapsedRealtime()
+        terminal("$ node ${args.joinToString(" ")}")
         val process =
             try {
                 builder.start()
             } catch (e: java.io.IOException) {
                 val errno = Regex("error=[0-9]+").find(e.message.orEmpty())?.value.orEmpty()
-                nodeDiagnostic("Node exec · ${e.javaClass.simpleName} $errno")
+                terminal("exec: ${e.javaClass.simpleName} $errno")
                 throw e
             }
         val killer =
@@ -463,7 +469,9 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                     process.errorStream.bufferedReader().useLines { lines ->
                         lines.forEach { line ->
                             ensureActive()
-                            if (line.isNotBlank()) nodeDiagnostic(nodeStderrLine(line))
+                            if (line.isNotBlank()) {
+                                terminal(cliLogLine(line, stderr = true))
+                            }
                         }
                     }
                 }
@@ -477,26 +485,30 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                 writer.flush()
             }
             fun read(): JSONObject {
-                val line =
-                    reader.readLine()
-                        ?: run {
-                            if (process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS))
-                                nodeDiagnostic("Node exit=${process.exitValue()}")
-                            error("DSH ended")
-                        }
-                val row = try {
-                    JSONObject(line)
-                } catch (_: org.json.JSONException) {
-                    nodeDiagnostic("Node.js stdout · 无效 JSON")
-                    error("DSH protocol error")
+                while (true) {
+                    val line = reader.readLine() ?: error("DSH ended")
+                    if (!line.startsWith("DSH/1 ")) {
+                        if (line.isNotBlank()) terminal(cliLogLine(line, stderr = false))
+                        continue
+                    }
+                    val row = try {
+                        JSONObject(line.substring(6))
+                    } catch (_: org.json.JSONException) {
+                        log("Node.js stdout · 无效 JSON")
+                        error("DSH protocol error")
+                    }
+                    // 事件已有一行原生 stdout；仅补充已知工具名，不重复打印协议帧。
+                    if (row.optString("type") == "event") {
+                        val summary = sessionLine(row.optString("value"))
+                        if (" tool/call " in summary) log(summary)
+                    }
+                    return row
                 }
-                runtimeLog(nodeStdoutLine(row))
-                return row
             }
             val timer =
                 launch(Dispatchers.IO) {
                     delay(25000)
-                    nodeDiagnostic("Node ready timeout")
+                    log("Node ready timeout")
                     process.destroyForcibly()
                 }
             val hello =
@@ -506,6 +518,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                     timer.cancel()
                 }
             check(hello.getString("type") == "ready" && hello.getString("value") == release)
+            log("startup: DSH CLI ready in ${elapsedRealtime() - start} ms")
             write(input)
             while (true) {
                 ensureActive()
@@ -519,6 +532,8 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                     "request" -> write(JSONObject(send(value)).toString())
                     "answer" -> {
                         check(value.isNotBlank())
+                        writer.close()
+                        process.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
                         return@coroutineScope value
                     }
                     else -> error("DSH failed")
@@ -526,13 +541,18 @@ internal class Harness(private val app: Application, private val scope: Coroutin
             }
             @Suppress("UNREACHABLE_CODE") error("DSH ended")
         } finally {
-            killer.cancel()
-            process.destroyForcibly()
-            withTimeoutOrNull(500) { drain.join() }
-            drain.cancel()
-            runCatching {
-                process.outputStream.close()
-                process.inputStream.close()
+            withContext(NonCancellable) {
+                killer.cancelAndJoin()
+                val exited = process.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)
+                withTimeoutOrNull(500) { drain.join() }
+                drain.cancel()
+                if (exited) {
+                    terminal("[exit ${process.exitValue()}]")
+                    runCatching { cleanTurn(File(dir, "turn-$turn")) }
+                } else log("Node exit timeout")
+                runCatching { process.outputStream.close() }
+                runCatching { process.inputStream.close() }
+                runCatching { process.errorStream.close() }
             }
         }
     }

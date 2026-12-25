@@ -30,4 +30,8 @@ dist-ssr
 .npmrc
 *.jks
 *.keystore
+*.p12
+*.pfx
+keystore.properties
+signing.properties
 __pycache__/

@@ -39,8 +39,10 @@ internal fun AtlasCanvas(editor: AtlasDesk, modifier: Modifier) {
                         val fit = minOf(size.width / page.x, size.height / page.y).coerceAtLeast(.0001f)
                         val scale = fit * editor.view.zoom
                         fun scene(p: Offset) = (p.point() - screen - editor.view.pan) * (1f / scale) + page * .5f
-                        val start = scene(down.position)
-                        val valid = start.inside(paper)
+                        val raw = scene(down.position)
+                        val valid = raw.inside(paper)
+                        val grid = editor.map.grid
+                        val start = if (valid) grid.align(raw, paper, tool) else raw
                         var transforming = false
                         val points = mutableListOf(start)
                         if (tool == AtlasTool.Select) {
@@ -67,7 +69,7 @@ internal fun AtlasCanvas(editor: AtlasDesk, modifier: Modifier) {
                                         )
                             } else if (fingers == 1 && !transforming) {
                                 val finger = event.changes.first { it.pressed }
-                                last = scene(finger.position).clip(paper)
+                                last = grid.align(scene(finger.position).clip(paper), paper, tool)
                                 when {
                                     tool == AtlasTool.Pan || !valid ->
                                         editor.view =
@@ -77,8 +79,13 @@ internal fun AtlasCanvas(editor: AtlasDesk, modifier: Modifier) {
                                                 1f,
                                                 page * fit,
                                             )
-                                    tool == AtlasTool.Select && picked != null ->
-                                        draft = picked.moved(last - start, paper)
+                                    tool == AtlasTool.Select && picked != null &&
+                                        (draft != null || (finger.position - down.position).getDistance() > viewConfiguration.touchSlop) -> {
+                                        val moved = picked.moved(last - start, paper)
+                                        draft = if (picked.tool.single) {
+                                            moved.copy(points = listOf(grid.align(moved.center, paper, picked.tool)))
+                                        } else moved
+                                    }
                                     tool.freehand && points.last().distance(last) * scale > 1.5f -> {
                                         points.add(last)
                                         draft = brush.copy(points = points.toList())
@@ -115,7 +122,7 @@ internal fun AtlasCanvas(editor: AtlasDesk, modifier: Modifier) {
         val token = canvas.save()
         canvas.translate(offset.x, offset.y)
         canvas.scale(scale, scale)
-        renderer.draw(canvas, editor.map, editor.selected, draft, 1.5.dp.toPx() / scale, editor.grid)
+        renderer.draw(canvas, editor.map, editor.selected, draft, 1.5.dp.toPx() / scale, grid = true)
         canvas.restoreToCount(token)
     }
 }

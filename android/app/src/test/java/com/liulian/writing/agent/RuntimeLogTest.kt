@@ -1,10 +1,40 @@
 package com.liulian.writing
 
 import org.json.JSONObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
 
 class RuntimeLogTest {
+    @Test fun appAndProcessShareOneBoundedTimeline() {
+        val console = EngineConsole { 8234L }
+        console.appendApp("startup")
+        console.append(cliLogLine("dsh: #2 step/start", false))
+        assertEquals(listOf("[mono=8234ms] [dsh-app] startup", "stdout │ dsh: #2 step/start"), console.rows)
+        repeat(301) { console.appendApp("test $it") }
+        assertEquals(300, console.rows.size)
+        assertTrue(console.rows.first().endsWith("test 1"))
+        assertTrue(console.rows.last().endsWith("test 300"))
+    }
+
+    @Test fun noCustomAddressOrKeyInListing() {
+        assertEquals("model listing from https://api.deepseek.com/models loaded 2 model(s)",
+            modelListingLine("https://api.deepseek.com/models".toHttpUrl(), 2))
+        for (url in listOf("https://api.deepseek.com/models?token=secret", "https://secret.example/models"))
+            assertEquals("model listing from [custom endpoint] failed", modelListingLine(url.toHttpUrl(), null))
+    }
+
+    @Test
+    fun cliKeepsPublicOutputButNotPayloads() {
+        val banner = "dsh 0.3.0-rc.3 · node v24.22.3 · linux/arm64 · pid=992"
+        assertEquals("stderr │ $banner", cliLogLine(banner, true))
+        assertEquals("stdout │ dsh: #14 turn/end completed", cliLogLine("dsh: #14 turn/end completed", false))
+        for (s in listOf("DSH/1 {\"value\":\"private\"}", "dsh: #1 tool/call private", "Error sk-private", "${banner}private")) {
+            assertFalse(cliLogLine(s, false).contains("private"))
+            assertFalse(cliLogLine(s, true).contains("private"))
+        }
+    }
+
     private fun stdout(type: String, value: String) =
         nodeStdoutLine(JSONObject().put("type", type).put("value", value).put("session", "private-session"))
 

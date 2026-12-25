@@ -121,7 +121,12 @@ internal suspend fun loadCover(context: Context, uri: Uri): String =
 
 // 备份可能来自别的应用所以压缩前后的图片大小都要检查
 @Composable
-internal fun CoverImage(encoded: String, modifier: Modifier, description: String? = null) =
+internal fun CoverImage(
+    encoded: String,
+    modifier: Modifier,
+    description: String? = null,
+    contentScale: ContentScale = ContentScale.Crop,
+) =
     key(encoded) {
         var image by remember { mutableStateOf<ImageBitmap?>(null) }
         var failed by remember { mutableStateOf(false) }
@@ -145,7 +150,7 @@ internal fun CoverImage(encoded: String, modifier: Modifier, description: String
             failed = image == null
         }
         Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-            image?.let { Image(it, description, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            image?.let { Image(it, description, Modifier.fillMaxSize(), contentScale = contentScale) }
             if (failed) Icon(InkIcon.ImageOff, "图片无法显示")
         }
     }

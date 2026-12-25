@@ -376,10 +376,8 @@ private fun SkillSummary(doc: SkillDoc, close: () -> Unit) {
     if (notices) {
         val notice =
             remember(doc) {
-                if (polish)
-                    polishCredit +
-                        "\n\n" +
-                        context.assets.open("inkspire-license.txt").bufferedReader().use { it.readText() }
+                if (polish) "榴莲写作 · 原创精修指引 · GPL-3.0-only\n\n" +
+                    context.assets.open("GPL-3.0.txt").bufferedReader().use { it.readText() }
                 else novelSkillSources
             }
         InkAlert(
@@ -399,7 +397,7 @@ private fun SkillSummary(doc: SkillDoc, close: () -> Unit) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = PaperSpace.fields) {
                 Text(doc.description, color = MaterialTheme.colorScheme.onSurface)
                 Secondary("内置技能不可编辑或删除。对话中可点名使用。")
-                if (polish) Secondary("墨灵团队 · 非商业许可 · 手机指引版")
+                if (polish) Secondary("榴莲写作 · GPL-3.0-only")
             }
         },
         dismissButton =

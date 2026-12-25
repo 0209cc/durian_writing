@@ -535,17 +535,7 @@ private fun MessageBlock(
     val c = MaterialTheme.colorScheme
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.user) Alignment.End else Alignment.Start) {
-        message.steps.forEach { step ->
-            Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(InkIcon.TextSearch, null, Modifier.size(19.dp), c.primary)
-                Text(
-                    step,
-                    Modifier.padding(start = 8.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.onSurfaceVariant,
-                )
-            }
-        }
+        message.steps.forEach { step -> ToolStep(step) }
         if (pending && message.text.isBlank()) InkProgress(Modifier.width(80.dp).padding(top = 10.dp))
         if (message.user && message.contextIds.isNotEmpty()) {
             Text(

@@ -139,6 +139,13 @@ class Build22ScreenTest {
             onNodeWithContentDescription("全部工具与配色").performClick()
             onNodeWithText("绘图工具").assertIsDisplayed()
             captureScreen("atlas", true)
+            onNodeWithText("格网与吸附").performScrollTo().performClick()
+            onNodeWithText("六角格").performClick()
+            onNodeWithText("吸附到格心").performScrollTo().performClick()
+            captureScreen("atlas-grid", true)
+            onNodeWithText("应用格网").performScrollTo().performClick()
+            onNodeWithText("六角格").assertExists()
+            Unit
         }
 
     @Test

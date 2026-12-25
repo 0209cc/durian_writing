@@ -9,6 +9,8 @@ import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private const val RATE = 22050
 
@@ -38,6 +40,7 @@ internal class AmbientSamples(private val sound: Ambience, private val random: R
                     }
                     Ambience.Wind -> low * (.45f + swell)
                     Ambience.Sea -> (.75f * low + .38f * high * swell) * swell
+                    else -> error("录音应由 PCM 循环播放器播放")
                 }
             gain += (target - gain) * .002f
             buffer[i] = (sample.coerceIn(-1f, 1f) * gain * Short.MAX_VALUE).toInt().toShort()
@@ -84,6 +87,58 @@ private suspend fun stream(attributes: AudioAttributes, sound: Ambience, volume:
         }
     }
 
+// 一次写入静态缓冲区，由 AudioTrack 按帧回绕，不在每圈末尾重新解码、定位或等待 Kotlin 回调。
+internal fun AmbientLoop.buildTrack(attributes: AudioAttributes): AudioTrack {
+    val track = AudioTrack.Builder()
+        .setAudioAttributes(attributes)
+        .setAudioFormat(
+            AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .setSampleRate(rate)
+                .build()
+        )
+        .setTransferMode(AudioTrack.MODE_STATIC)
+        .setBufferSizeInBytes(end * Short.SIZE_BYTES)
+        .build()
+    try {
+        check(track.write(samples, 0, end) == end)
+        check(track.setLoopPoints(start, end, -1) == AudioTrack.SUCCESS)
+        return track
+    } catch (error: Throwable) {
+        track.release()
+        throw error
+    }
+}
+
+private suspend fun loopRecording(context: Context, attributes: AudioAttributes, resource: Int, volume: State<Int>) =
+    withContext(Dispatchers.IO) {
+        val track = decodeAmbientRecording(context, resource).buildTrack(attributes)
+        try {
+            var started = false
+            snapshotFlow { volume.value }.collect { level ->
+                ensureActive()
+                check(track.setVolume(level.coerceIn(0, 100) / 100f) == AudioTrack.SUCCESS)
+                if (!started) {
+                    track.play()
+                    started = true
+                }
+            }
+        } finally {
+            track.release()
+        }
+    }
+
+// AudioTrack 的取消需要等 IO 线程完成 pause/flush/release；快速换曲或重建 Activity 不能抢跑。
+internal object AmbientOutput {
+    private val mutex = Mutex()
+
+    suspend fun play(block: suspend () -> Unit) = mutex.withLock {
+        currentCoroutineContext().ensureActive()
+        block()
+    }
+}
+
 @Composable
 internal fun AmbientPlayback(store: AtmosphereStore) {
     val sound = store.sound
@@ -91,7 +146,7 @@ internal fun AmbientPlayback(store: AtmosphereStore) {
     val context = LocalContext.current.applicationContext
     val volume = rememberUpdatedState(store.volume)
     val scope = rememberCoroutineScope()
-    LifecycleResumeEffect(sound, store) {
+    LifecycleResumeEffect(sound, store, store.soundRetry) {
         val manager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val attributes =
             AudioAttributes.Builder()
@@ -100,19 +155,28 @@ internal fun AmbientPlayback(store: AtmosphereStore) {
                 .build()
         var active = true
         var playback: Job? = null
-        fun failed() {
-            store.selectSound(Ambience.Off)
-            store.soundError = "暂时无法播放环境音，请稍后重新选择。"
+        var abandon: (() -> Unit)? = null
+        fun stop(message: String? = null) {
+            active = false
+            playback?.cancel()
+            abandon?.invoke()
+            abandon = null
+            if (message != null && sound == store.sound && store.volume > 0) store.soundError = message
         }
         fun play() {
             if (playback?.isActive == true) return
+            store.soundError = ""
             playback = scope.launch {
                 try {
-                    stream(attributes, sound, volume)
+                    AmbientOutput.play {
+                        val resource = sound.recording
+                        if (resource == null) stream(attributes, sound, volume)
+                        else loopRecording(context, attributes, resource, volume)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    if (active && sound == store.sound) failed()
+                    if (active && isActive) stop("无法播放${sound.label}，请重试或选择其他声音。")
                 }
             }
         }
@@ -124,22 +188,17 @@ internal fun AmbientPlayback(store: AtmosphereStore) {
                     if (active)
                         when (change) {
                             AudioManager.AUDIOFOCUS_GAIN -> play()
-                            AudioManager.AUDIOFOCUS_LOSS -> {
-                                playback?.cancel()
-                                active = false
-                                store.selectSound(Ambience.Off)
-                            }
+                            AudioManager.AUDIOFOCUS_LOSS -> stop("其他应用正在使用音频，环境音已暂停。")
                             else -> playback?.cancel()
                         }
                 }
                 .build()
         val granted =
             runCatching { manager?.requestAudioFocus(focus) }.getOrNull() == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        if (granted) play() else failed()
-        onPauseOrDispose {
-            active = false
-            playback?.cancel()
-            if (granted) runCatching { manager?.abandonAudioFocusRequest(focus) }
-        }
+        if (granted) {
+            abandon = { runCatching { manager?.abandonAudioFocusRequest(focus) } }
+            play()
+        } else stop("暂时无法获取音频焦点，请稍后重试。")
+        onPauseOrDispose { stop() }
     }
 }

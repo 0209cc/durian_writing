@@ -33,6 +33,22 @@ class OnlineBooksTest {
     private fun body(s: String) = "<main id=body>$s</main>"
 
     @Test
+    fun previewIsReadOnlyAndOpeningReusesTheValidatedDirectory() = runBlocking {
+        var requests = 0
+        val store = OnlineStore(tmp.newFolder()) { _, _ ->
+            requests++
+            "<p class=intro>雾江夜行</p>" + toc("a", "b")
+        }
+        val preview = store.preview(hit)
+        assertTrue(store.list().isEmpty())
+        val entry = store.open(store.add(preview.hit))
+        assertEquals(listOf("章a", "章b"), entry.titles)
+        assertEquals(1, requests)
+        store.open(entry, refresh = true)
+        assertEquals(2, requests)
+    }
+
+    @Test
     fun metadataOnlyThenLazyReadAndOfflineResume() = runBlocking {
         val root = tmp.newFolder()
         val calls = mutableListOf<String>()

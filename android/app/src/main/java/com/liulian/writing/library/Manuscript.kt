@@ -5,7 +5,10 @@ import android.util.Xml
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import java.io.InputStream
 import java.net.URI
@@ -197,17 +200,25 @@ internal fun Book.recall(prompt: String, exclude: Set<String> = emptySet()): Str
 internal fun ImportPreview(vm: Notebook, incoming: Book, backup: Boolean) {
     val count = remember(incoming) { incoming.chapters.sumOf { it.body.editorCount().toLong() } }
     EditorDialog(if (backup) "从备份恢复" else "导入与拆书", vm::cancelImport) {
-        Text(incoming.title, style = MaterialTheme.typography.titleMedium)
-        Text("${incoming.chapters.size} 章 · $count 字", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        incoming.chapters.take(3).forEach { Text(it.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        if (incoming.chapters.size > 3) Text("…")
-        Text(
-            incoming.chapters.first().body,
-            fontFamily = LocalWritingFont.current,
-            maxLines = 4,
-            overflow = TextOverflow.Ellipsis,
-        )
-        HorizontalDivider()
+        var expanded by rememberSaveable(incoming.id) { mutableStateOf(false) }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(incoming.title, style = MaterialTheme.typography.titleMedium,
+                        maxLines = if (expanded) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
+                    Text("${incoming.chapters.size} 章 · $count 字", style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton({ expanded = !expanded }) { Text(if (expanded) "收起预览" else "分章预览") }
+            }
+            if (expanded) {
+                incoming.chapters.take(3).forEach { Text(it.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                if (incoming.chapters.size > 3) Secondary("还有 ${incoming.chapters.size - 3} 章")
+                Text(incoming.chapters.firstOrNull()?.body.orEmpty().take(400).trim(),
+                    fontFamily = LocalWritingFont.current, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                FormRule()
+            }
+        }
         InkButton(modifier = Modifier.fillMaxWidth(), enabled = !vm.busy, onClick = { vm.acceptImport(false, false) }) {
             Text(if (backup) "恢复为独立副本" else "作为新作品编辑")
         }

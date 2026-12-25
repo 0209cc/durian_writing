@@ -29,7 +29,8 @@ internal fun Library.changeShelf(ids: Set<String>, restore: Boolean): Library {
     if (ids.isEmpty() || books.distinctBy { it.id }.size != books.size) return this
     val (targets, others) = books.partition { it.id in ids }
     if (targets.size != ids.size || targets.any { if (restore) !it.trash else !it.onShelf }) return this
-    val changed = targets.map { it.copy(trash = !restore, shelfWorkspace = false) }
+    val timestamp = if (restore) 0L else System.currentTimeMillis()
+    val changed = targets.map { it.copy(trash = !restore, trashedAt = timestamp, shelfWorkspace = false) }
     val keep = others.filter { it.onShelf }
     val workspace = others.filter { it.isShelfWorkspace }
     val bin = others.filter { it.trash }
@@ -216,18 +217,21 @@ internal class ShelfTools(private val current: () -> Library, private val commit
                 else -> return invalid
             }
         if (targets.isEmpty()) return ok(if (restore) "回收站没有符合条件的作品，未恢复。" else "书架没有符合条件的作品，未移入回收站。")
-        val next = before.changeShelf(targets.mapTo(hashSetOf()) { it.id }, restore)
-        if (next === before) return invalid
+        val ids = targets.mapTo(hashSetOf()) { it.id }
+        val preview = before.changeShelf(ids, restore)
+        if (preview === before) return invalid
         val action = if (restore) "恢复到书架" else "移入回收站"
         val scope = if (args.opt("all") == true) "全部 " else ""
         val details =
             targets.joinToString("\n") {
                 (if (it.id == before.book.id) "当前作品 · " else "") + it.label() + "\nID：${it.id.shelfLabel()}"
             }
-        val switch = if (before.book.id == next.book.id) "" else " 将切换到《${next.book.title.shelfLabel()}》，原对话随原作品保留。"
+        val switch = if (before.book.id == preview.book.id) "" else " 将切换到《${preview.book.title.shelfLabel()}》，原对话随原作品保留。"
         val notice = if (restore) "保留作品原有章节、分组和对话。" else "不会永久删除。可在书架回收站恢复，或发送“恢复书架”恢复其中全部作品。"
         if (!allow("$action · $scope${targets.size} 本", details, notice + switch)) return refused
         if (current() !== before) return error("书架或对话已变化，本次未操作，请重新确认。")
+        // 回收时间以作者确认时为准，不能把等待确认的时间算进去。
+        val next = if (restore) preview else before.changeShelf(ids, restore = false)
         val summary = "已将 ${targets.size} 本作品$action。"
         commit(next, summary)
         changed = true

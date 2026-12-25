@@ -22,6 +22,7 @@ internal class SourceCatalog {
     var sources by mutableStateOf(emptyList<StudySource>())
         private set
 
+    val active by derivedStateOf { sources.searchableSources() }
     var current by mutableStateOf<StudySource?>(null)
         private set
 
@@ -116,8 +117,7 @@ internal fun SourceManager(s: StudySession) {
         s.viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { catalog.commit(context, next, pick) }
-                s.results = emptyList()
-                s.searchPages = null
+                s.lookup.clear()
                 s.error = ""
                 catalog.warning = ""
                 catalog.summary = batch

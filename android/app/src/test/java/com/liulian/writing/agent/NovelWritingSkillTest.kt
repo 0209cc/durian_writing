@@ -29,7 +29,7 @@ class NovelWritingSkillTest {
         assertTrue(polishSkill.enabled && polishSkill.valid())
         assertFalse(restored.nameAvailable(polishSkill.name, -1))
         assertFalse(restored.encode().contains(polishSkill.body))
-        assertTrue(File("src/main/assets/inkspire-license.txt").readText().contains("InkSpire Non-Commercial License"))
+        assertTrue(File("src/main/assets/GPL-3.0.txt").readText().contains("Version 3, 29 June 2007"))
     }
 
     @Test
@@ -91,7 +91,7 @@ class NovelWritingSkillTest {
                             .getJSONObject("name")
                             .getJSONArray("enum")
                     assertEquals(protectedSkills.size, names.length())
-                    assertTrue("朱雀" in description)
+                    assertTrue("人物口吻" in description)
                     assertTrue(polishSkill.name in names.toString())
                     assertFalse(polishSkill.body.lineSequence().first() in json)
                     assertEquals(novelWritingSkill.name, names.getString(0))

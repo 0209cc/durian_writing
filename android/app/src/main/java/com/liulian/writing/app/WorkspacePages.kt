@@ -262,58 +262,65 @@ fun Books(vm: Notebook, open: (Page) -> Unit, pick: () -> Unit, export: () -> Un
 
 @Composable
 fun Settings(vm: Notebook, back: () -> Unit, open: (Page) -> Unit) {
-    var theme by rememberSaveable { mutableIntStateOf(vm.library.theme) }
-    var style by rememberSaveable { mutableStateOf(vm.library.style) }
-    var fontSettings by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = 16.dp)) {
-        SectionHeader("模型与偏好", back) {
-            InkButton(
-                onClick = {
+    var theme by rememberSaveable(vm.library.theme) { mutableIntStateOf(vm.library.theme) }
+    var style by rememberSaveable(vm.library.style) { mutableStateOf(vm.library.style) }
+    var panel by rememberSaveable { mutableStateOf("") }
+    val close = { panel = "" }
+    val ws = vm.workspace
+    val book = vm.book
+    val options = ws.options(book.id)
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        InkMargin()
+        Column(Modifier.widthIn(max = 640.dp).fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
+            SectionHeader("模型与偏好", back) {
+                InkButton({
                     vm.save(vm.library.copy(theme = theme, style = style), true)
                     back()
-                }
-            ) {
-                Text("保存")
+                }, compact = true) { Text("保存") }
             }
-        }
-        Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            PaperPanel(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(vertical = 6.dp)) {
-                    ActionLine(
-                        InkIcon.Workflow,
-                        "模型管理",
-                        if (vm.models.providers.isEmpty()) ""
-                        else "${vm.models.current.name} · ${vm.models.option.title}",
-                    ) {
-                        open(Page.Models)
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                @Composable fun group(label: String, content: @Composable ColumnScope.() -> Unit) {
+                    Text(label, Modifier.padding(start = 6.dp, top = 6.dp), color = colors.tertiary, style = MaterialTheme.typography.titleSmall)
+                    PaperPanel(Modifier.fillMaxWidth(), radius = 16) {
+                        Column(Modifier.padding(vertical = 5.dp), content = content)
                     }
-                    ActionLine(InkIcon.Palette, "生图 API", "封面工坊的独立模型与密钥") { open(Page.Artwork) }
-                    ActionLine(InkIcon.Zap, "本机引擎", vm.harness.status) { open(Page.Engine) }
+                }
+                group("智能体") {
+                    ActionLine(InkIcon.FolderOpen, "工作区设置", "${options.access.label} · ${book.title.take(25)}") { panel = "desk" }
+                    ActionLine(InkIcon.Globe, "联网搜索", if (ws.search) "已开启 · 搜索前确认" else "未开启") { panel = "search" }
+                    ActionLine(InkIcon.LayoutGrid, "内置插件", "用词复现、人物出场索引") { panel = "plugins" }
                     ActionLine(InkIcon.Sparkles, "Skill 与 MCP", "写作技能和外部工具") { open(Page.Extensions) }
                 }
-            }
-            PaperField(
-                style,
-                { style = it.take(2000) },
-                Modifier.fillMaxWidth(),
-                minLines = 3,
-                maxLines = 6,
-                label = { Text("常用写作要求") },
-                placeholder = { Text("例如：第三人称限知视角，少用形容词。") },
-            )
-            Text("外观", style = MaterialTheme.typography.titleMedium)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("跟随系统", "纸白", "墨夜").forEachIndexed { i, name ->
-                    InkChoice(theme == i, { theme = i }, { Text(name) })
+                group("数据与存储") {
+                    ActionLine(InkIcon.Archive, "数据备份", "本地文件 · WebDAV · 恢复书库") { panel = "backup" }
                 }
-            }
-            ActionLine(InkIcon.TextAlignStart, "字体导入", "${LocalAtmosphere.current?.face?.label.orEmpty()} · TTF / OTF") {
-                fontSettings = true
+                group("外观与声音") {
+                    ThemePicker(theme) { theme = it }
+                    FormRule(Modifier.padding(horizontal = 16.dp))
+                    ActionLine(InkIcon.TextAlignStart, "字体导入", LocalAtmosphere.current?.face?.label.orEmpty()) { panel = "font" }
+                    AmbientSoundEntry()
+                    PreferenceToggle(InkIcon.Zap, "触控反馈", "点按和调节时轻振，遵循系统设置", ws.haptics, ws::feedback)
+                }
+                group("模型服务") {
+                    ActionLine(InkIcon.Workflow, "模型管理", if (vm.models.providers.isEmpty()) "配置写作模型" else "${vm.models.current.name} · ${vm.models.option.title}") { open(Page.Models) }
+                    ActionLine(InkIcon.Palette, "生图 API", "封面工坊的独立模型与密钥") { open(Page.Artwork) }
+                    ActionLine(InkIcon.Zap, "本机引擎", vm.harness.status) { open(Page.Engine) }
+                }
+                PaperField(style, { style = it.take(2000) }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 6,
+                    label = { Text("常用写作要求") }, placeholder = { Text("例如：第三人称限知视角，少用形容词。") })
+                Secondary("主题和常用写作要求点击右上角保存。其余选项在各自面板中生效。")
             }
         }
     }
-    if (fontSettings) FontSettings { fontSettings = false }
+    when (panel) {
+        "backup" -> BackupSheet(vm, close)
+        "font" -> FontSettings(close)
+        "desk" -> WorkspaceOptions(vm, close)
+        "search" -> SearchOptions(ws, close)
+        "plugins" -> PluginOptions(ws, close)
+    }
 }

@@ -2,20 +2,20 @@ package com.liulian.writing
 
 import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
@@ -29,35 +29,110 @@ internal fun AtmosphereSettings(close: () -> Unit) {
             InkRule()
             SectionTitle("动态背景")
             Options(PaperMotion.entries, store.motion, { it.label }, store::selectMotion)
-            Row(
-                Modifier.fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .toggleable(store.reduced, role = Role.Switch, onValueChange = store::reduceMotion),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text("减弱动态", style = MaterialTheme.typography.bodyMedium)
-                    Hint("开启后只留静态图案，也遵循系统动画设置。")
-                }
-                Switch(store.reduced, onCheckedChange = null)
+            InkSettingSwitch(store.reduced, store::reduceMotion) {
+                Text("减弱动态", style = MaterialTheme.typography.bodyMedium)
+                Hint("开启后只留静态图案，也遵循系统动画设置。")
             }
             InkRule()
-            SectionTitle("环境音效")
-            Options(Ambience.entries, store.sound, { it.label }, store::selectSound)
-            if (store.soundError.isNotEmpty()) Warning(store.soundError)
+            AmbientSoundEntry()
+            InkButton(close, Modifier.fillMaxWidth()) { Text("完成") }
+        }
+    }
+}
+
+@Composable
+internal fun AmbientSoundEntry() {
+    val store = LocalAtmosphere.current ?: return
+    var open by rememberSaveable { mutableStateOf(false) }
+    val summary = when {
+        store.sound == Ambience.Off -> "静音 · 选择环境音"
+        store.soundError.isNotEmpty() -> "${store.sound.label} · 已暂停"
+        else -> "${store.sound.label} · 音量 ${store.volume}%"
+    }
+    ActionLine(InkIcon.SlidersHorizontal, "环境音", summary) { open = true }
+    if (open) AmbientSoundSettings { open = false }
+}
+
+/** 静态声纹表示选中的音源，不随播放闪动。 */
+private val soundLevels = floatArrayOf(.1f, .24f, .42f, .19f, .31f, .17f, .07f)
+
+@Composable
+private fun SoundMark(silent: Boolean) {
+    val c = MaterialTheme.colorScheme
+    Canvas(Modifier.size(30.dp)) {
+        if (silent) {
+            drawLine(c.onSurfaceVariant, Offset(0f, center.y), Offset(size.width, center.y), 2.dp.toPx(), StrokeCap.Round)
+        } else {
+            soundLevels.forEachIndexed { i, level ->
+                val x = (i + .5f) * size.width / soundLevels.size
+                val reach = size.height * level
+                drawLine(if (i == 2) c.tertiary else c.primary, Offset(x, center.y - reach), Offset(x, center.y + reach),
+                    2.dp.toPx(), StrokeCap.Round)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AmbientSoundSettings(close: () -> Unit) {
+    val store = LocalAtmosphere.current ?: return
+    PaperSheet("环境音", close) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(PaperSpace.group),
+            ) {
+                SoundMark(store.sound == Ambience.Off || store.volume == 0 || store.soundError.isNotEmpty())
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (store.sound == Ambience.Off) "已静音" else "已选：${store.sound.label}",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Text(
+                        "音量 ${store.volume}%",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+                LineButton({ store.selectSound(Ambience.Off) }, enabled = store.sound != Ambience.Off) {
+                    Text("静音")
+                }
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("音量  ${store.volume}%", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                 NavIcon(InkIcon.Minus, "降低音量", store.volume > 0) { store.adjustVolume(store.volume - 5) }
+                InkSlider(
+                    title = "环境音量",
+                    display = "${store.volume}%",
+                    value = store.volume.toFloat(),
+                    range = 0f..100f,
+                    onValueChange = { store.adjustVolume(it.roundToInt()) },
+                    modifier = Modifier.weight(1f),
+                )
                 NavIcon(InkIcon.Plus, "提高音量", store.volume < 100) { store.adjustVolume(store.volume + 5) }
             }
-            Slider(
-                store.volume.toFloat(),
-                { store.adjustVolume(it.roundToInt()) },
-                Modifier.semantics { contentDescription = "环境音量" },
-                valueRange = 0f..100f,
-            )
-            Hint("应用内切换页面时继续播放。进入后台暂停，回到前台恢复。")
+            if (store.soundError.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f).padding(end = 8.dp)) { Warning(store.soundError) }
+                    LineButton({ store.selectSound(store.sound) }) { Text("重试") }
+                }
+            }
+            Hint("选择后在所有页面循环播放，切到后台时暂停。")
+            InkRule()
+            SoundChoices(store)
             InkButton(close, Modifier.fillMaxWidth()) { Text("完成") }
+        }
+    }
+}
+
+@Composable
+private fun SoundChoices(store: AtmosphereStore) {
+    val recordings = remember { Ambience.entries.filter { it.recording != null } }
+    val originals = remember { Ambience.entries.filter { it.recording == null && it != Ambience.Off } }
+    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(PaperSpace.inline)) {
+        for ((title, tracks) in listOf("自然录音" to recordings, "经典环境音" to originals)) {
+            SectionTitle(title)
+            OptionRows(tracks, store.sound, { it.label }, store::selectSound, maxColumns = 3, spacious = true)
         }
     }
 }
@@ -160,37 +235,37 @@ private fun <T> Options(
     choose: (T) -> Unit,
     enabled: Boolean = true,
 ) {
-    val c = MaterialTheme.colorScheme
-    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
-        val unit = if (items.size == 4) 62 else 88
-        val fit = (maxWidth.value / (unit * LocalDensity.current.fontScale)).toInt()
-        val columns = if (fit >= items.size) items.size else if (items.size == 4 && fit >= 2) 2 else 1
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Box(Modifier.fillMaxWidth().selectableGroup()) {
+        OptionRows(items, selected, label, choose, maxColumns = items.size, enabled = enabled)
+    }
+}
+
+@Composable
+private fun <T> OptionRows(
+    items: List<T>,
+    selected: T,
+    label: (T) -> String,
+    choose: (T) -> Unit,
+    maxColumns: Int,
+    enabled: Boolean = true,
+    spacious: Boolean = false,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // 四个字体名和四个动态效果字数不同，不能再按选项数量推断宽度。
+        val textWidth = with(LocalDensity.current) {
+            MaterialTheme.typography.bodyMedium.fontSize.toDp() * items.maxOf { label(it).length }
+        }
+        val gap = PaperSpace.inline
+        val cell = textWidth + if (spacious) 64.dp else 34.dp
+        val fit = ((maxWidth + gap) / (cell + gap)).toInt().coerceIn(1, maxColumns)
+        val columns = if (items.size == 4 && fit == 3) 2 else fit
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             items.chunked(columns).forEach { line ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     line.forEach { value ->
-                        val active = selected == value
-                        Row(
-                            Modifier.weight(1f)
-                                .clip(MaterialTheme.shapes.small)
-                                .background(if (active) c.primaryContainer else c.surfaceContainerLow)
-                                .selectable(active, enabled, Role.RadioButton) { choose(value) }
-                                .heightIn(min = 48.dp)
-                                .padding(horizontal = 4.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            if (active) Icon(InkIcon.Check, null, Modifier.size(16.dp), tint = c.tertiary)
-                            Text(
-                                label(value),
-                                style = MaterialTheme.typography.bodyMedium,
-                                textAlign = TextAlign.Center,
-                                color =
-                                    if (!enabled) c.onSurfaceVariant
-                                    else if (active) c.onPrimaryContainer else c.onSurface,
-                            )
-                        }
+                        InkSettingChoice(label(value), selected == value, Modifier.weight(1f), enabled) { choose(value) }
                     }
+                    if (spacious) repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }

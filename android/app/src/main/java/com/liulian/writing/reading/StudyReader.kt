@@ -171,7 +171,8 @@ internal class StudyReader(private val session: StudySession) {
 
     fun alternatives(volume: ReadingVolume, author: String): List<StudyHit> {
         val sources = availableSources(volume).toSet()
-        val known = books.map { it.hit } + session.results.flatMap { session.searchPages?.versions(it) ?: listOf(it) }
+        val groups = session.lookup.rows
+        val known = books.map { it.hit } + if (groups.isEmpty()) session.results else groups.flatMap { row -> row.editions.map { it.hit } }
         return known.filter { (it.fromRank || it.source in sources) && volume.accepts(it, author) }.distinctBy { it.storageKey }
     }
 
@@ -199,7 +200,7 @@ internal class StudyReader(private val session: StudySession) {
     fun add(hit: StudyHit) =
         session.work("加入在线书架") {
             update(store.add(hit))
-            session.tab = 2
+            if (session.lookup.detailKey == null) session.tab = 2
         }
 
     fun open(hit: StudyHit, resume: Boolean = false, refresh: Boolean = false) =
@@ -252,8 +253,17 @@ internal class StudyReader(private val session: StudySession) {
             }
         }
 
+    fun prepareRank(hit: StudyHit, start: String, end: String) =
+        session.work("核对番茄目录") {
+            val book = store.open(store.add(hit))
+            update(book)
+            collectSelection(book, start, end)
+        }
+
     fun prepare(book: OnlineEntry, start: String, end: String) =
-        session.work("读取拆书选段") {
+        session.work("读取拆书选段") { collectSelection(book, start, end) }
+
+    private suspend fun collectSelection(book: OnlineEntry, start: String, end: String) {
             val first = start.toIntOrNull() ?: 0
             val last = end.toIntOrNull() ?: 0
             if (first < 1 || last !in first..book.titles.size) throw StudyError("请输入 1 至 ${book.titles.size} 之间的起止章")
@@ -261,11 +271,21 @@ internal class StudyReader(private val session: StudySession) {
             val hit = book.hit
             val chapters = mutableListOf<Chapter>()
             var size = 0L
+            if (hit.fromRank) {
+                try {
+                    store.download(book, (first - 1) until last) { message ->
+                        withContext(Dispatchers.Main.immediate) { session.status = message }
+                    }
+                } finally {
+                    withContext(NonCancellable) { reload() }
+                }
+            }
             for (i in first..last) {
-                session.status = "读取拆书选段 $i / $last"
-                val part =
-                    if (book.position == i - 1 && chapter != null) checkNotNull(chapter) else store.read(book, i - 1)
-                if (hit.fromRank && part.body.requiresWebFont()) throw StudyError("第 $i 章使用网页字体，仅支持阅读，不能作为纯文本拆书")
+                session.status = "整理正文 · ${i - first + 1}/${last - first + 1}"
+                val raw = store.read(book, i - 1)
+                val part = if (hit.fromRank) raw.forFanqieStudy() else raw
+                if (part.body.isBlank() || (hit.fromRank && part.body.requiresWebFont()))
+                    throw StudyError("第 $i 章没有可分析的正文，请更换选段")
                 size += part.body.length
                 if (size > 4_000_000 || chapters.size >= 1500) throw StudyError("超出单次 AI 分析容量，请分段拆书。下载和阅读不受影响。")
                 chapters += part
@@ -436,10 +456,10 @@ internal fun ReadingDesk(reader: StudyReader, book: OnlineEntry, enabled: Boolea
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { StudyCaption("目录 · ${matching.size}") }
-                if (!book.displayOnly)
+                if (!book.hit.fromRank)
                     TextButton({ range = !range }, enabled = enabled) { Text(if (range) "收起选段" else "分章拆书") }
             }
-            if (range && !book.displayOnly) {
+            if (range && !book.hit.fromRank) {
                 var start by rememberSaveable { mutableStateOf("${pos+1}") }
                 var end by rememberSaveable { mutableStateOf(start) }
                 Row(horizontalArrangement = PaperSpace.actions) {
@@ -501,8 +521,7 @@ private fun FanqieRange(reader: StudyReader, book: OnlineEntry, enabled: Boolean
     val missing = if (valid) selected.count { it !in book.offline } else 0
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         InkProgress(Modifier.fillMaxWidth(), { book.cached.toFloat() / total })
-        if (!book.complete) {
-            Row(horizontalArrangement = PaperSpace.actions, verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = PaperSpace.actions, verticalAlignment = Alignment.CenterVertically) {
                 StudyIndex("起章", start, enabled, Modifier.weight(1f)) { start = it }
                 StudyIndex("末章", end, enabled, Modifier.weight(1f)) { end = it }
                 TextButton(
@@ -515,6 +534,7 @@ private fun FanqieRange(reader: StudyReader, book: OnlineEntry, enabled: Boolean
                     Text("全选")
                 }
             }
+        if (!book.complete) {
             LineButton({ reader.download(book.hit, selected) }, Modifier.fillMaxWidth(), enabled && missing > 0) {
                 Text(
                     when {
@@ -525,9 +545,9 @@ private fun FanqieRange(reader: StudyReader, book: OnlineEntry, enabled: Boolean
                 )
             }
         }
-        Secondary(
-            if (book.displayOnly) "已保存官网阅读字体，可离线阅读。含专用字体的章节不支持 TXT 导出和 AI 拆书。"
-            else "仅保存有权使用的公开章节，自动跳过已下载内容。使用网页字体的章节仅供阅读。"
-        )
+        LineButton({ reader.prepare(book, start, end) }, Modifier.fillMaxWidth(), enabled && valid) {
+            Text("拆解所选正文")
+        }
+        Secondary("只读取选中的公开章节，复用已下载内容。核对用量并确认后才发送给模型。")
     }
 }

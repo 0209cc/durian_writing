@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -79,7 +80,7 @@ internal fun LazyListScope.rankList(session: StudySession, enabled: Boolean) {
         Column(
             Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = PaperSpace.fields,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -106,22 +107,6 @@ internal fun LazyListScope.rankList(session: StudySession, enabled: Boolean) {
                 }
                 NavIcon(InkIcon.RefreshCw, "刷新番茄榜单", enabled) { shelf.load(session) }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                val context = LocalContext.current.applicationContext
-                var auto by remember { mutableStateOf(radarEnabled(context)) }
-                Column(Modifier.weight(1f)) {
-                    Text("每日 12:00 更新", style = MaterialTheme.typography.titleSmall)
-                    Secondary(shelf.viewing?.let { "已保存 · ${it.day}" } ?: "刷新后自动保存至本机")
-                }
-                Switch(
-                    auto,
-                    {
-                        auto = it
-                        setRadarEnabled(context, it)
-                    },
-                    Modifier.semantics { contentDescription = "每日刷新" },
-                )
-            }
             Row(Modifier.fillMaxWidth()) {
                 listOf("榜单", "趋势", "题材", "历史").forEachIndexed { i, text ->
                     InkChoice(
@@ -136,9 +121,8 @@ internal fun LazyListScope.rankList(session: StudySession, enabled: Boolean) {
                     )
                 }
             }
-            if (shelf.panel == 0 && !index?.cutoff.isNullOrBlank()) Secondary(index.cutoff)
             if (shelf.panel == 0 && enabled && shelf.books.isEmpty())
-                InkButton({ shelf.load(session) }, compact = true) { Text("读取番茄榜单") }
+                InkButton({ shelf.load(session) }, compact = true) { Text("读取前 30 名") }
         }
     }
     val days = shelf.history
@@ -146,8 +130,8 @@ internal fun LazyListScope.rankList(session: StudySession, enabled: Boolean) {
     val prior =
         days.filter { it.category.path == current.path && today != null && it.day < today.day }.maxByOrNull { it.day }
     val changes = today?.changes(prior).orEmpty()
-    val heat = days.heat()
-    val unique = days.flatMap { it.books }.distinctBy { it.entry.path }
+    val heat by lazy { days.heat() }
+    val unique by lazy { days.flatMap { it.books }.distinctBy { it.entry.path } }
     when (shelf.panel) {
         3 -> {
             item {
@@ -211,11 +195,7 @@ internal fun LazyListScope.rankList(session: StudySession, enabled: Boolean) {
         }
         else ->
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    InkSearch(shelf.query, { shelf.query = it.take(80) }, "书名、作者、标签或简介")
-                    RadarFilters(shelf)
-                    Secondary("点「番茄下载」选章离线阅读。「拆解」只分析榜单资料。")
-                }
+                RadarToolbar(shelf, enabled)
             }
     }
     val filtered = if (shelf.panel == 0) shelf.filter.apply(shelf.books, shelf.query) else shelf.books.toList()
@@ -232,51 +212,9 @@ internal fun LazyListScope.rankList(session: StudySession, enabled: Boolean) {
             }
         }
     items(filtered, key = { it.entry.path }) { book ->
-        var open by remember(book) { mutableStateOf(false) }
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = PaperSpace.actions) {
-                val context = LocalContext.current.applicationContext
-                RemoteStudyCover(book.title, book.coverUrl, Modifier.size(56.dp, 76.dp), ranking = true)
-                Column(
-                    Modifier.weight(1f).clickable(enabled, onClickLabel = "选书评分") { open = !open }.heightIn(min = 48.dp)
-                ) {
-                    Text(
-                        "${book.entry.rank.toString().padStart(2, '0')}　${book.title}",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Secondary(listOf(book.author, book.entry.readers).filter(String::isNotBlank).joinToString(" · "))
-                }
-                LineButton(
-                    {
-                        val material = book.material(current, index?.cutoff.orEmpty())
-                        if (book.coverUrl.isBlank()) session.select(material, true)
-                        else
-                            session.work("读取封面") {
-                                session.select(material.copy(coverImage = context.radarImage(book.coverUrl)), true)
-                            }
-                    },
-                    Modifier.semantics { contentDescription = "分析${book.title}的公开资料" },
-                    enabled,
-                ) {
-                    Text("拆解")
-                }
-            }
-            Secondary(
-                listOf(book.tags, book.words, if (book.chapterCount > 0) "${book.chapterCount}章" else "", book.updated)
-                    .filter(String::isNotBlank)
-                    .joinToString(" · "),
-                lines = 2,
-            )
-            changes[book.entry.path]?.let {
-                Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
-            }
-            Text(
-                book.abstract.ifBlank { book.tags },
-                maxLines = if (open) 6 else 2,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        var open by rememberSaveable(book.entry.path) { mutableStateOf(false) }
+        Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            RankSummary(book, changes[book.entry.path], open) { open = !open }
             RadarLinks(session, book, enabled)
             if (open) {
                 val score =

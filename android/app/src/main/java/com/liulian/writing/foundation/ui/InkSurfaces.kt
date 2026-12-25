@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -106,17 +107,19 @@ internal fun InkAlert(
     val c = MaterialTheme.colorScheme
     Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-            val compact = maxHeight < 460.dp
-            val limit = if (compact) maxHeight else minOf(maxHeight * .8f, 640.dp)
+            val compact = maxHeight < 460.dp || maxWidth < 320.dp
+            val limit = if (compact) maxHeight else minOf(maxHeight * .88f, 680.dp)
             val gap = if (compact) 8.dp else 16.dp
             Surface(
                 Modifier.widthIn(max = 480.dp).fillMaxWidth().heightIn(max = limit),
                 shape = DialogShape,
+                border = BorderStroke(.7.dp, c.outlineVariant),
+                shadowElevation = 6.dp,
                 color = c.surface,
                 contentColor = c.onSurface,
             ) {
                 Column(
-                    Modifier.padding(horizontal = 20.dp, vertical = gap),
+                    Modifier.padding(horizontal = if (compact) 14.dp else 22.dp, vertical = gap),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(gap),
                 ) {
@@ -125,7 +128,7 @@ internal fun InkAlert(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(PaperSpace.inline),
                     ) {
-                        icon?.invoke()
+                        if (icon != null) CompositionLocalProvider(LocalContentColor provides c.tertiary, content = icon)
                         ProvideTextStyle(MaterialTheme.typography.titleLarge.copy(textAlign = TextAlign.Center), title)
                         if (!compact) InkRule()
                     }
@@ -158,17 +161,20 @@ internal fun InkAlert(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun InkSheet(close: () -> Unit, showGrip: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+internal fun InkSheet(
+    close: () -> Unit, showGrip: Boolean = true, preview: Boolean = false, content: @Composable ColumnScope.() -> Unit,
+) {
     val c = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = close,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = SheetShape,
-        containerColor = c.surface,
-        scrimColor = c.scrim.copy(.42f),
+        containerColor = if (preview) Color.Transparent else c.surface,
+        contentColor = c.onSurface,
+        scrimColor = if (preview) Color.Transparent else c.scrim.copy(.42f),
         dragHandle =
             if (showGrip) {
-                { InkGrip() }
+                { Box(Modifier.keepSpaceWhenHidden(preview)) { InkGrip() } }
             } else null,
         content = content,
     )

@@ -5,12 +5,17 @@ import android.os.Build
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
 internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) {
@@ -69,7 +74,7 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
                     LineButton({ h.enable(false) }, Modifier.weight(1f), idle && h.active) { Text("停止") }
                     LineButton({ h.verify(true) }, Modifier.weight(1f), idle && h.active) { Text("重启") }
                 }
-            Secondary("优先使用独立 Node.js 进程，受限时验证同版内嵌 DSH。停止后使用随包 QuickJS。", Modifier.padding(horizontal = 6.dp))
+            Secondary("独立进程运行官方 DSH CLI，使用写作配置。QuickJS 只运行智能体循环，没有命令行。", Modifier.padding(horizontal = 6.dp))
             ActionLine(InkIcon.Sparkles, "Skill 与 MCP", "管理写作技能与外部工具") { extensions() }
             SectionCaption("启动")
             PaperPanel(Modifier.fillMaxWidth()) {
@@ -79,47 +84,12 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
                     EngineToggle("失败时自动切换", "仅在尚未请求模型时切至轻量模式", h.fallback, idle, h::setRecovery)
                 }
             }
-            var diagnostic by remember { mutableStateOf(false) }
-            val lines = if (diagnostic) h.logs else h.sessionLogs
-            val logText = lines.joinToString("\n")
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                InkChoice(!diagnostic, { diagnostic = false }, { Text("DSH 日志") })
-                InkChoice(diagnostic, { diagnostic = true }, { Text("安装诊断") })
+            EngineLogPanel(h.logs, { text -> context.copyPlainText(text, "已复制引擎日志", vm::notify) }) { text ->
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                runCatching { context.startActivity(Intent.createChooser(send, "分享日志")) }
+                    .onFailure { vm.notify("当前无法分享") }
             }
-            Surface(
-                Modifier.fillMaxWidth().padding(top = 10.dp),
-                color = Color(0xFF142724),
-                contentColor = Color(0xFFE2F6EF),
-                shape = MaterialTheme.shapes.large,
-            ) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("日志", style = MaterialTheme.typography.titleMedium)
-                        Text("   ${lines.size} 行", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        IconButton({
-                            context.copyPlainText(logText, "已复制引擎日志", vm::notify)
-                        }) {
-                            Icon(InkIcon.Copy, "复制日志", Modifier.size(20.dp))
-                        }
-                        IconButton({
-                            val send =
-                                Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, logText)
-                            runCatching { context.startActivity(Intent.createChooser(send, "分享日志")) }
-                                .onFailure { vm.notify("当前无法分享") }
-                        }) {
-                            Icon(InkIcon.Upload, "分享日志", Modifier.size(20.dp))
-                        }
-                    }
-                    val scroll = rememberScrollState()
-                    LaunchedEffect(logText) { scroll.scrollTo(scroll.maxValue) }
-                    Text(
-                        logText.ifEmpty { "暂无日志。运行离线诊断或发送消息后查看。" },
-                        Modifier.fillMaxWidth().heightIn(max = 184.dp).verticalScroll(scroll).padding(bottom = 8.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = CodeFont,
-                    )
-                }
-            }
+            Secondary("本次运行最近 300 行。书稿、密钥和通信内容已隐藏。", Modifier.padding(horizontal = 6.dp))
             SectionCaption("运行环境")
             PaperPanel(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(vertical = 6.dp)) {
@@ -157,6 +127,47 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
             },
             dismissButton = { TextButton({ reinstall = false }) { Text("取消") } },
         )
+}
+
+@Composable
+private fun EngineLogPanel(lines: List<String>, copy: (String) -> Unit, share: (String) -> Unit) {
+    val text = remember(lines) { lines.joinToString("\n") }
+    val scroll = rememberScrollState()
+    val ink = Color(0xFF171614)
+    // 仅在读者停留在末尾时跟随新输出；查看历史行时不要抢走滚动位置。
+    LaunchedEffect(scroll) {
+        var previous = 0
+        snapshotFlow { scroll.maxValue }.collect { end ->
+            if (end != Int.MAX_VALUE) {
+                if (scroll.value >= previous && !scroll.isScrollInProgress) scroll.scrollTo(end)
+                previous = end
+            }
+        }
+    }
+    Surface(
+        Modifier.fillMaxWidth().padding(top = 12.dp),
+        color = ink, contentColor = Color(0xFFF5F3EF), shape = RoundedCornerShape(21.dp),
+    ) {
+        Column(Modifier.padding(top = 4.dp, bottom = 14.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("日志", style = MaterialTheme.typography.titleMedium)
+                Text("${lines.size} 行", Modifier.weight(1f).padding(start = 10.dp), color = Color(0xFFBBB7B0), fontSize = 13.sp)
+                IconButton({ copy(text) }, enabled = lines.isNotEmpty()) { Icon(InkIcon.Copy, "复制日志", Modifier.size(19.dp)) }
+                IconButton({ share(text) }, enabled = lines.isNotEmpty()) { Icon(InkIcon.Upload, "分享日志", Modifier.size(19.dp)) }
+            }
+            Text(
+                text.ifEmpty { "暂无日志。运行离线诊断或发送消息后查看。" },
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 108.dp, max = 320.dp)
+                    .drawWithContent {
+                        drawContent()
+                        val edge = 20.dp.toPx()
+                        if (scroll.canScrollBackward) drawRect(Brush.verticalGradient(listOf(ink, Color.Transparent), endY = edge))
+                        if (scroll.canScrollForward) drawRect(Brush.verticalGradient(listOf(Color.Transparent, ink), startY = size.height - edge))
+                    }.verticalScroll(scroll),
+                fontSize = 13.sp, lineHeight = 20.sp, fontFamily = FontFamily.Monospace,
+            )
+        }
+    }
 }
 
 @Composable

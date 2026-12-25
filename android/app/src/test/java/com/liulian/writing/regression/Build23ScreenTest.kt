@@ -25,6 +25,14 @@ class Build23ScreenTest {
             onNodeWithText("关于与更新").performScrollTo().performClick()
             onNodeWithText("检查更新").assertIsDisplayed()
             captureScreen("about", true)
+            val repo = "https://github.com/0209cc/durian_writing"
+            for ((label, url) in listOf("GitHub 项目" to repo, "查看发布页" to "$repo/releases", "去点 Star" to repo)) {
+                onNodeWithText(label).performClick()
+                runOnIdle {
+                    val intent = org.robolectric.Shadows.shadowOf(activity).nextStartedActivity
+                    org.junit.Assert.assertEquals(url, intent.dataString)
+                }
+            }
         }
 
     @Test

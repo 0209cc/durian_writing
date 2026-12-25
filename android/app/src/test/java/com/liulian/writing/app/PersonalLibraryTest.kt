@@ -40,6 +40,29 @@ class PersonalLibraryTest {
     }
 
     @Test
+    fun bookBinPersistsTimeAndRejectsStaleConfirmation() {
+        val keep = Book(chapters = listOf(Chapter("a", "保留"))).removeChapter("a")
+        val book = Book(title = "旧书", coverImage = "cover")
+        val legacy = Book(title = "旧版回收", trash = true)
+        val original = Library(listOf(keep, book, legacy))
+        val saved = decodeLibrary(original.moveToTrash(book).encode())
+        val snapshot = saved.books.filter { it.trash }
+        assertEquals(0L, snapshot.first().trashedAt)
+        val deleted = snapshot.last()
+        assertTrue(deleted.trashedAt > 0)
+        assertEquals(book, deleted.copy(trash = false, trashedAt = 0L))
+        assertEquals(0L, parseBook(deleted.json(local = true), fresh = true).trashedAt)
+        assertEquals(original, saved.changeShelf(setOf(book.id), restore = true))
+        val restored = saved.updateRecycled(book.id, null, false)
+        assertSame(restored, restored.emptyBookBin(snapshot))
+        val more = saved.moveToTrash(keep)
+        assertSame(more, more.emptyBookBin(snapshot))
+        val cleared = more.emptyBookBin(more.books.filter { it.trash })
+        assertTrue(decodeLibrary(cleared.encode()).books.single().isShelfWorkspace)
+        assertEquals(original.copy(books = listOf(keep)), saved.emptyBookBin(snapshot))
+    }
+
+    @Test
     fun purgingArchivedChapterCleansStoryWithoutSwitchingBooks() {
         val current = Book()
         val book =

@@ -12,13 +12,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -432,19 +435,33 @@ internal fun CreateFab(label: String, modifier: Modifier, onClick: () -> Unit) {
     CreateButton(label, onClick, modifier.semantics { contentDescription = label })
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PaperSheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    InkSheet(close) {
+    PaperSheet(title, close, preview = false, content = content)
+}
+
+// 继续测量但不放置被隐藏的控件，保留滚动范围，同时阻止命中和读屏操作。
+internal fun Modifier.keepSpaceWhenHidden(hidden: Boolean): Modifier =
+    if (!hidden) this else clearAndSetSemantics {}.drawWithContent {}.layout { measurable, constraints ->
+        val child = measurable.measure(constraints)
+        layout(child.width, child.height) {}
+    }
+
+@Composable
+internal fun PaperSheet(
+    title: String, close: () -> Unit, preview: Boolean, content: @Composable ColumnScope.() -> Unit,
+) {
+    InkSheet(close, preview = preview) {
         Column(
             Modifier.fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberScrollState(), enabled = !preview)
                 .padding(horizontal = PaperSpace.section)
                 .padding(bottom = PaperSpace.section),
             verticalArrangement = PaperSpace.fields,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            PaperHeader(actions = { IconButton(onClick = close) { Icon(InkIcon.X, "关闭面板") } }) {
+            val header = Modifier.keepSpaceWhenHidden(preview)
+            PaperHeader(header, actions = { IconButton(onClick = close) { Icon(InkIcon.X, "关闭面板") } }) {
                 Text(
                     title,
                     style = MaterialTheme.typography.titleLarge,
@@ -453,7 +470,7 @@ internal fun PaperSheet(title: String, close: () -> Unit, content: @Composable C
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            FormRule()
+            FormRule(header)
             content()
         }
     }

@@ -27,10 +27,16 @@ internal enum class AtlasTool(val label: String) {
     Text("文字"),
     Select("选择"),
     Pan("平移"),
-    Bucket("填色");
+    Bucket("填色"),
+    Ridge("山脉"),
+    Pines("松林"),
+    Dunes("沙丘");
+
+    val terrain
+        get() = this == Ridge || this == Pines || this == Dunes
 
     val freehand
-        get() = this in Pen..Erase
+        get() = this in Pen..Erase || terrain
 
     val shape
         get() = this in Line..Star
@@ -129,6 +135,7 @@ internal data class AtlasMap(
     val marks: List<AtlasMark> = emptyList(),
     val id: String = UUID.randomUUID().toString(),
     val updated: Long = System.currentTimeMillis(),
+    val grid: AtlasGrid = AtlasGrid(),
 ) {
     fun replace(index: Int, mark: AtlasMark?) =
         copy(
@@ -147,6 +154,14 @@ internal data class AtlasMap(
             .put("paper", paper.name)
             .put("background", background)
             .put("updated", updated)
+            .put(
+                "grid",
+                JSONObject()
+                    .put("type", grid.type.name)
+                    .put("step", grid.step)
+                    .put("snap", grid.snap)
+                    .put("export", grid.export),
+            )
             .put(
                 "marks",
                 JSONArray().apply {
@@ -208,6 +223,14 @@ internal data class AtlasMap(
                 marks,
                 obj.getString("id"),
                 obj.getLong("updated"),
+                obj.optJSONObject("grid")?.let { grid ->
+                    AtlasGrid(
+                        AtlasGridType.entries.find { it.name == grid.optString("type") } ?: AtlasGridType.Off,
+                        grid.optInt("step", 80).coerceIn(40, 160),
+                        grid.optBoolean("snap"),
+                        grid.optBoolean("export"),
+                    )
+                } ?: AtlasGrid(),
             )
         }
     }

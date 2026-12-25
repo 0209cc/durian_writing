@@ -14,7 +14,9 @@ import org.jsoup.nodes.Element
 // 榜单用了特殊字体所以不靠猜测补全缺字
 // 只从公开的作品详情页读取网站提供的书名和简介
 private const val site = "https://fanqienovel.com"
-private val rankPath = Regex("/rank/[01]_[12]_[0-9]{1,8}")
+private val rankPath = Regex("/rank/([01])_([12])_([0-9]{1,8})")
+private const val pageSize = 10
+private const val rankLimit = 30
 private val bookPath = Regex("/page/[0-9]{1,22}")
 private val privateGlyph = Regex("[\uE000-\uF8FF\uFFFD]")
 
@@ -101,11 +103,16 @@ private fun RankLink.withRankData(rows: List<JSONObject>, category: RankCategory
     return copy(readers = exact?.let { "在读：$it" } ?: readers, rankCover = item.cover().orEmpty())
 }
 
-internal fun rankIndex(html: String): RankIndex = rankIndex(html, null)
+private data class RankStart(val index: RankIndex, val total: Int, val version: String)
 
-private fun rankIndex(html: String, category: RankCategory?): RankIndex {
+internal fun rankIndex(html: String): RankIndex = rankStart(html, null).index
+
+private fun incomplete(): Nothing = throw StudyError("番茄榜单不完整或已更新，请稍后刷新")
+
+private fun rankStart(html: String, category: RankCategory?): RankStart {
     val doc = Jsoup.parse(html)
-    val data = doc.initialStates().mapNotNull { it.optJSONObject("rank")?.optJSONArray("book_list") }.singleOrNull()
+    val state = doc.initialStates().mapNotNull { it.optJSONObject("rank") }.singleOrNull()
+    val data = state?.optJSONArray("book_list")
     val rows = if (data == null) emptyList() else (0 until data.length()).mapNotNull { data.optJSONObject(it) }
     val categories =
         doc.select(".arco-menu-inline")
@@ -120,19 +127,60 @@ private fun rankIndex(html: String, category: RankCategory?): RankIndex {
             }
             .distinctBy { it.path }
             .take(160)
-    val links =
-        doc.select(".rank-book-item")
-            .mapNotNull { row ->
-                val path = row.selectFirst(".title a[href]")?.attr("href") ?: return@mapNotNull null
-                val rank = row.clean(".book-item-index h1", 5).toIntOrNull() ?: return@mapNotNull null
-                if (!bookPath.matches(path) || rank !in 1..1000) null
-                else RankLink(rank, path, row.clean(".book-item-count", 30))
-            }
-            .take(10)
-            .map { it.withRankData(rows, category) }
-    if (links.distinctBy { it.path }.size != links.size || links.distinctBy { it.rank }.size != links.size)
-        throw StudyError("榜单中有重复的作品或名次，请稍后刷新")
-    return RankIndex(categories, doc.clean(".muye-rank-wrap-header p", 44), links)
+    val cards = doc.select(".rank-book-item").take(rankLimit)
+    val links = cards.mapNotNull { row ->
+        val path = row.selectFirst(".title a[href]")?.attr("href") ?: return@mapNotNull null
+        val rank = row.clean(".book-item-index h1", 5).toIntOrNull() ?: return@mapNotNull null
+        if (!bookPath.matches(path) || rank !in 1..rankLimit) return@mapNotNull null
+        RankLink(rank, path, row.clean(".book-item-count", 30)).withRankData(rows, category)
+    }
+    if (links.distinctBy { it.path }.size != links.size || links.distinctBy { it.rank }.size != links.size) incomplete()
+    if (category != null && (links.size != cards.size || links.indices.any { links[it].rank != it + 1 })) incomplete()
+    val total = state?.optString("total_num")?.toIntOrNull() ?: run {
+        // 旧版短榜无分页信息；首屏满十条不能据此断定榜单只有十本。
+        if (category != null && (links.size in pageSize until rankLimit || state?.has("total_num") == true)) incomplete()
+        links.size
+    }
+    val index = RankIndex(categories, doc.clean(".muye-rank-wrap-header p", 44), links)
+    return RankStart(index, total, state?.optString("rankVersion").orEmpty())
+}
+
+// 官网滚动加载使用同一个 rankVersion，每次向后取十条。不能把不同时段的名次拼成一榜。
+private suspend fun completeRank(
+    category: RankCategory,
+    fetch: suspend (HttpUrl, Int) -> String,
+): RankIndex {
+    val (gender, mold, genre) = rankPath.matchEntire(category.path)?.destructured ?: throw StudyError("无效的榜单地址")
+    val (index, total, version) = rankStart(fetch((site + category.path).toHttpUrl(), 1_000_000), category)
+    val target = minOf(rankLimit, total)
+    val links = index.links.toMutableList()
+    if (links.size == target) return index
+    if (links.size != pageSize || target < pageSize || !version.matches(Regex("[0-9]{1,20}"))) incomplete()
+    val paths = links.mapTo(mutableSetOf()) { it.path }
+    while (links.size < target) {
+        currentCoroutineContext().ensureActive()
+        val url = ("$site/api/rank/category/list?app_id=2503&rank_list_type=3&offset=${links.size}" +
+            "&limit=$pageSize&category_id=$genre&rank_version=$version&gender=$gender&rankMold=$mold").toHttpUrl()
+        val response = jsonObject(fetch(url, 1_000_000)) ?: incomplete()
+        if (response.optString("code") != "0") {
+            if (response.optString("code") == "429" || "频繁" in response.optString("message"))
+                throw StudyError("书源访问频繁，请稍后继续")
+            incomplete()
+        }
+        val page = response.optJSONObject("data") ?: incomplete()
+        if (page.optString("rankVersion") != version || page.optString("total_num").toIntOrNull() != total) incomplete()
+        val data = page.optJSONArray("book_list") ?: incomplete()
+        if (data.length() != minOf(pageSize, target - links.size)) incomplete()
+        val rows = List(data.length()) { data.optJSONObject(it) ?: incomplete() }
+        for (row in rows) {
+            val path = "/page/${row.optString("bookId")}"
+            val rank = row.optString("currentPos").toIntOrNull() ?: incomplete()
+            if (!bookPath.matches(path) || !paths.add(path) || rank != links.size + 1) incomplete()
+            if (!row.has("curent_category_id") && !row.has("pos_category_id")) incomplete()
+            links += RankLink(rank, path, "").withRankData(rows, category)
+        }
+    }
+    return index.copy(links = links)
 }
 
 // 仅读取网页公开赋值的数据而不运行网页脚本
@@ -281,15 +329,21 @@ internal suspend fun readRanking(
     onBook: (RankedBook) -> Unit,
     fetch: suspend (HttpUrl, Int) -> String = ::fetchRankPage,
 ) {
-    if (!rankPath.matches(category.path)) throw StudyError("无效的榜单地址")
-    val index = withContext(Dispatchers.IO) { rankIndex(fetch((site + category.path).toHttpUrl(), 1_000_000), category) }
+    val index = withContext(Dispatchers.IO) { completeRank(category, fetch) }
     onIndex(index)
     if (index.links.isEmpty()) throw StudyError("此分类暂无可读榜单，请换一个分类或稍后刷新")
-    // 快照只保存完整一榜。遇到限流或详情不符就停下，不继续请求剩下的书。
-    for (entry in index.links) {
+    // 先单独核验首本，若已限流不发起并发请求。后续每批全成功才按榜单顺序回调。
+    suspend fun detail(entry: RankLink): RankedBook {
         currentCoroutineContext().ensureActive()
+        return rankDetail(entry, fetch((site + entry.path).toHttpUrl(), 4_000_000))
+    }
+    onBook(withContext(Dispatchers.IO) { detail(index.links.first()) })
+    for (batch in index.links.drop(1).chunked(3)) {
         delay(400)
-        val book = withContext(Dispatchers.IO) { rankDetail(entry, fetch((site + entry.path).toHttpUrl(), 4_000_000)) }
-        onBook(book)
+        val books = coroutineScope { batch.map { async(Dispatchers.IO) { detail(it) } }.awaitAll() }
+        for (book in books) {
+            currentCoroutineContext().ensureActive()
+            onBook(book)
+        }
     }
 }

@@ -19,6 +19,9 @@ SOURCE = "durian_writing-Android-1.0.0-source.zip"
 SHOTS = (
     "editor",
     "editor-plan",
+    "editor-resume",
+    "book-bin",
+    "book-bin-night",
     "knowledge",
     "setting",
     "blueprint",
@@ -40,6 +43,12 @@ SHOTS = (
     "model-picker",
     "atmosphere",
     "atlas",
+    "atlas-grid",
+    "engine-console",
+    "material-picture",
+    "materials-list",
+    "reference-contents",
+    "reference-reading",
     "study",
     "mine",
     "custom-names",
@@ -53,6 +62,9 @@ SHOTS = (
     "subagents",
     "study-empty",
     "study-online",
+    "search-works",
+    "search-detail",
+    "import-compact",
     "source-manager",
     "source-form",
     "source-confirm",
@@ -71,6 +83,20 @@ SHOTS = (
     "agent-list",
     "agent-child",
     "typography",
+    "preferences",
+    "permissions",
+    "search-settings",
+    "ambient",
+    "birthday",
+    "agent-tools",
+    "agent-plus",
+    "agent-plus-night",
+    "workspace-folder",
+    "library-backup",
+    "swipe-catalog-before",
+    "swipe-catalog-drag",
+    "swipe-catalog-open",
+    "swipe-drawer-open",
     "studio-multi",
     "memo-edit",
     "memo-inks",
@@ -80,18 +106,27 @@ SHOTS = (
     "mine-213",
     "reading-shelf",
     "reading-chapter",
+    "reading-directory",
+    "reading-fold",
+    "typography-drag",
     "rank-download",
+    "rank-body",
+    "rank-range",
     "manuscript",
     "manuscript-night",
     "delete-confirm",
     "font-import",
+    "theme-picker",
+    "theme-night",
+    "stats-options",
 )
 EXTRA = """.editorconfig .gitignore app/.gitignore app/proguard-rules.pro app/build.gradle art/ink.py build.gradle
 engine/.gitignore engine/agent.js engine/agent.test.mjs engine/book.js engine/build.mjs
 engine/compat.js engine/openai.js engine/package-lock.json engine/package.json engine/platform.js
 gradle.properties gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties gradlew gradlew.bat
 harness/NOTICES.txt harness/build.py harness/package-lock.json harness/package.json harness/smoke.py
-runtime/bridge.mjs runtime/native.py runtime/native.sha256 runtime/prepare.py runtime/test_bridge.py settings.gradle publish.py""".split()
+runtime/agent.mjs runtime/bridge.mjs runtime/cordis.patch.yml runtime/package.json
+runtime/native.py runtime/native.sha256 runtime/prepare.py runtime/test_bridge.py settings.gradle publish.py""".split()
 
 
 def check(condition, message):
@@ -115,11 +150,12 @@ def pack(build, target):
     src = inputs(APP)
     check(src and src == inputs(build), "Build mirror file list differs")
     for rel in src | {
-        Path(s) for s in ("app/build.gradle", "settings.gradle", "build.gradle", "gradle.properties")
+        Path(s) for s in ("app/build.gradle", "app/proguard-rules.pro", "settings.gradle", "build.gradle", "gradle.properties")
     }:
         check(filecmp.cmp(APP / rel, build / rel, shallow=False), rel)
     with ZipFile(target, "x", ZIP_DEFLATED, compresslevel=5) as z:
-        for name in ("README.md", "GUIDE.md", "docs/editor.png", "docs/study-cards.png", "docs/workshop.png"):
+        check((ROOT / "LICENSE").read_bytes() == (APP / "app/src/main/assets/GPL-3.0.txt").read_bytes(), "License mismatch")
+        for name in ("LICENSE", "README.md", "GUIDE.md", "docs/editor.png", "docs/theme-picker.png", "docs/stats-options.png"):
             z.write(ROOT / name, name)
         for rel in sorted(src | set(map(Path, EXTRA))):
             path = APP / rel

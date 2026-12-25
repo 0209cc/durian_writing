@@ -186,12 +186,22 @@ class Build26ScreenTest {
             awaitReader()
             ready("钟声")
             captureScreen("reading-chapter", false)
+            leaf.performTouchInput {
+                down(center.copy(x = width * .92f))
+                moveTo(center.copy(x = width * .42f))
+            }
+            captureScreen("reading-fold")
+            leaf.performTouchInput { cancel() }
+            waitForIdle()
+            ready("钟声")
+            runOnIdle { check(session.reader.anchor == 0) }
             leaf.performTouchInput { swipeLeft() }
             waitForIdle()
             val saved = runOnIdle { session.reader.anchor.also { check(it > 0) } }
             onNodeWithText("2/2").assertIsDisplayed()
             leaf.performTouchInput { click() }
             onNodeWithContentDescription("当前章节").assertExists()
+            captureScreen("reading-directory", true)
             onNodeWithText("继续阅读").performClick()
             onNodeWithText("换书源").performClick()
             onNodeWithText("确认换源").assertIsNotEnabled()
@@ -290,7 +300,8 @@ class Build26ScreenTest {
                     }
             }
             onNodeWithText("番茄榜单").performClick()
-            onNodeWithText("番茄下载").performScrollTo().performClick()
+            onNodeWithContentDescription("更多作品操作").performScrollTo().performClick()
+            onNodeWithText("番茄下载").performClick()
             waitUntil(15000) {
                 org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
                 session.task == null
@@ -312,8 +323,49 @@ class Build26ScreenTest {
             onNodeWithText("阅读第 1 章").performClick()
             waitUntil(15000) { onAllNodesWithTag("reading-leaf").fetchSemanticsNodes().isNotEmpty() }
             onNodeWithText("江上有雾", substring = true).assertExists()
+            onNodeWithText("拆解本章").performClick()
+            waitUntil(15000) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                session.task == null
+            }
+            runOnIdle {
+                check(checkNotNull(session.target) { session.error }.chapters.single().body == "江上有雾。\n第1艘船。")
+                check(session.confirm == null && session.plan == null)
+            }
             Unit
         }
+
+    @Test
+    fun rankToSelectedBody() = with(compose) {
+        workshop()
+        onNodeWithText("AI 拆书").performClick()
+        val s = runOnIdle { ViewModelProvider(activity)[StudySession::class.java] }
+        waitUntil(15000) { s.reader.ready }
+        runOnIdle {
+            val link = RankLink(1, "/page/123", "在读：1053718")
+            s.ranking.index = RankIndex(listOf(firstCategory), "统计时间截止至12-24 24:00", listOf(link))
+            s.ranking.books.add(RankedBook(link, "雾江夜行：渡口最后一盏灯", "远帆", "连载中 · 东方仙侠 · 悬疑 · 群像 · 江湖",
+                "渡船迷失在浓雾中，只有山顶的钟声还能指引方向。守灯人听到船头传来三声敲门声。", emptyList(), "189282字", chapterCount = 86))
+            s.reader.store = OnlineStore(File(activity.cacheDir, "rank45")) { url, _ ->
+                if (url.encodedPath == "/page/123") rankFixture(86) else readerFixture(url.pathSegments.last())
+            }
+        }
+        onNodeWithText("番茄榜单").performClick()
+        onNodeWithText("连载中").assertIsDisplayed()
+        captureScreen("rank-body")
+        onNodeWithContentDescription("筛选与更新").performClick()
+        onNodeWithText("应用筛选").performClick()
+        onNodeWithText("拆正文").performScrollTo().performClick()
+        onNodeWithText("前 3 章").performClick()
+        captureScreen("rank-range", true)
+        onNodeWithText("载入正文并核对用量").performClick()
+        waitUntil(15000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); s.task == null }
+        runOnIdle {
+            val target = checkNotNull(s.target) { s.error }
+            check(!target.isRankMaterial && target.chapters.map { it.body } == (1..3).map { "江上有雾。\n第${it}艘船。" })
+            check(s.from == "1" && s.to == "3" && s.total == 86 && s.plan == null && s.confirm == null)
+        }
+    }
 
     @Test
     fun rankToAnalysis() =
@@ -330,7 +382,8 @@ class Build26ScreenTest {
             }
             onNodeWithText("番茄榜单").performClick()
             captureScreen("study-ranking", false)
-            onNodeWithText("拆解").performClick()
+            onNodeWithContentDescription("更多作品操作").performScrollTo().performClick()
+            onNodeWithText("分析资料").performClick()
             onNodeWithText("核对资料分析用量").assertIsDisplayed()
             onNodeWithText("全书").assertDoesNotExist()
             onNodeWithText("公开章名", substring = true).assertIsDisplayed()

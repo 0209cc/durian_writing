@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,6 +16,8 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -32,7 +35,6 @@ internal class AtlasDesk(private val store: AtlasStore, initial: AtlasMap, priva
     var selected by mutableIntStateOf(-1)
     var letter by mutableStateOf<AtlasMark?>(null)
     var view by mutableStateOf(AtlasView())
-    var grid by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var failed by mutableStateOf(false)
     var error by mutableStateOf("")
@@ -52,6 +54,9 @@ internal class AtlasDesk(private val store: AtlasStore, initial: AtlasMap, priva
                         AtlasTool.River -> 0xff467e98.toInt()
                         AtlasTool.Road -> 0xff966039.toInt()
                         AtlasTool.Land -> 0xffb3c799.toInt()
+                        AtlasTool.Ridge -> 0xff485481.toInt()
+                        AtlasTool.Pines -> 0xff476850.toInt()
+                        AtlasTool.Dunes -> 0xff965e37.toInt()
                         AtlasTool.Stamp -> 0xffa43928.toInt()
                         else -> 0xff243433.toInt()
                     },
@@ -60,6 +65,7 @@ internal class AtlasDesk(private val store: AtlasStore, initial: AtlasMap, priva
                         AtlasTool.Stamp -> 100f
                         AtlasTool.Text -> 52f
                         AtlasTool.River -> 18f
+                        AtlasTool.Ridge, AtlasTool.Pines, AtlasTool.Dunes -> 100f
                         else -> 7f
                     },
                 )
@@ -224,6 +230,9 @@ internal fun AtlasEditor(vm: Notebook, store: AtlasStore, initial: AtlasMap, lea
                 NavIcon(InkIcon.Minus, "缩小画面") { desk.zoom(.8f) }
                 TextButton({ desk.view = AtlasView() }) { Text("${(desk.view.zoom * 100).roundToInt()}% · 复位") }
                 NavIcon(InkIcon.Plus, "放大画面") { desk.zoom(1.25f) }
+                TextButton({ desk.sheet = "grid" }, enabled = !desk.busy) {
+                    Text(if (desk.map.grid.type == AtlasGridType.Off) "格网" else desk.map.grid.type.label)
+                }
             } else {
                 TextButton({ desk.sheet = "ink" }) { Text("${picked.tool.label}样式") }
                 if (picked.tool == AtlasTool.Text) TextButton({ desk.letter = picked }) { Text("改字") }
@@ -249,16 +258,7 @@ internal fun AtlasEditor(vm: Notebook, store: AtlasStore, initial: AtlasMap, lea
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             NavIcon(InkIcon.Palette, "全部工具与配色", !desk.busy) { desk.sheet = "tools" }
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                val priority =
-                    listOf(
-                        AtlasTool.Pen,
-                        AtlasTool.Select,
-                        AtlasTool.Erase,
-                        AtlasTool.Stamp,
-                        AtlasTool.Text,
-                        AtlasTool.Pan,
-                    )
-                (priority + AtlasTool.entries.filterNot { it in priority }).forEach { item ->
+                atlasToolRows.flatten().forEach { item ->
                     InkChoice(
                         tool == item,
                         {
@@ -280,9 +280,13 @@ internal fun AtlasEditor(vm: Notebook, store: AtlasStore, initial: AtlasMap, lea
                 if (initial.note.isNotEmpty()) Text(initial.note, style = MaterialTheme.typography.bodyMedium)
                 Text("纸色", style = MaterialTheme.typography.titleMedium)
                 AtlasColors(desk.map.background) { desk.edit(desk.map.copy(background = it)) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Switch(desk.grid, { desk.grid = it })
-                    Text("  辅助格线（不导出）")
+                TextButton({ desk.sheet = "grid" }) {
+                    val grid = desk.map.grid
+                    Text(when {
+                        grid.type == AtlasGridType.Off -> "格网与吸附 · 无格线"
+                        grid.export -> "${grid.type.label} · ${grid.step} px · 随图导出"
+                        else -> "${grid.type.label} · ${grid.step} px · 仅作辅助"
+                    })
                 }
                 InkButton(
                     {
@@ -303,9 +307,13 @@ internal fun AtlasEditor(vm: Notebook, store: AtlasStore, initial: AtlasMap, lea
                     Text("清空画布", color = c.error)
                 }
             }
+        "grid" -> AtlasGridSheet(desk.map, ::close) { grid ->
+            if (grid != desk.map.grid) desk.edit(desk.map.copy(grid = grid), desk.selected)
+            close()
+        }
         "tools" ->
             PaperSheet("绘图工具", ::close) {
-                AtlasTool.entries.chunked(4).forEach { row ->
+                atlasToolRows.forEach { row ->
                     Row(Modifier.fillMaxWidth()) {
                         row.forEach { item ->
                             InkChoice(
@@ -314,16 +322,21 @@ internal fun AtlasEditor(vm: Notebook, store: AtlasStore, initial: AtlasMap, lea
                                     desk.pick(item)
                                     desk.sheet = if (item == AtlasTool.Select || item == AtlasTool.Pan) "" else "ink"
                                 },
-                                { Text(item.label) },
-                                Modifier.weight(1f),
+                                {
+                                    if (item.terrain) AtlasTerrainSample(item) else Text(item.label)
+                                },
+                                Modifier.weight(1f).then(
+                                    if (tool == item) Modifier.background(c.primaryContainer, NoteShape) else Modifier
+                                ),
                             )
                         }
                     }
                 }
-                Text("双指平移、缩放，点百分比复位。底栏左右滑动切换工具，再点当前工具调色。选择工具可移动、缩放和旋转图元。", style = MaterialTheme.typography.bodyMedium)
+                LineButton({ desk.sheet = "grid" }, Modifier.fillMaxWidth()) { Text("格网与吸附") }
+                Text("双指平移、缩放，点百分比复位。左右滑动底栏切换工具，再点当前工具调色。选择工具可移动、缩放和旋转图元。", style = MaterialTheme.typography.bodyMedium)
             }
         "ink" ->
-            AtlasStyle(picked ?: desk.brush, ::close) { mark ->
+            AtlasStyle(picked ?: desk.brush, desk.map.background, ::close) { mark ->
                 if (picked != null) desk.update(mark) else desk.brush = mark
                 close()
             }
@@ -381,6 +394,87 @@ internal fun AtlasEditor(vm: Notebook, store: AtlasStore, initial: AtlasMap, lea
             text = { Text(desk.error) },
             confirmButton = { TextButton({ desk.error = "" }) { Text("知道了") } },
         )
+}
+
+private val atlasToolRows = listOf(
+    listOf(AtlasTool.Pen, AtlasTool.Select, AtlasTool.Erase, AtlasTool.Stamp),
+    listOf(AtlasTool.Ridge, AtlasTool.Pines, AtlasTool.Dunes),
+    listOf(AtlasTool.Land, AtlasTool.River, AtlasTool.Road, AtlasTool.Bucket),
+    listOf(AtlasTool.Text, AtlasTool.Pan, AtlasTool.Line, AtlasTool.Arrow),
+    listOf(AtlasTool.Box, AtlasTool.Round, AtlasTool.Oval, AtlasTool.Star),
+)
+
+@Composable
+private fun AtlasTerrainSample(tool: AtlasTool) {
+    val tint = MaterialTheme.colorScheme.onSurface.toArgb()
+    val sample = remember(tool, tint) {
+        AtlasMap("", background = 0, marks = listOf(
+            AtlasMark(tool, listOf(AtlasPoint(500f, 695f), AtlasPoint(1440f, 585f)), tint, 1000f)
+        ))
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        AtlasSample(sample, Modifier.size(48.dp, 32.dp))
+        Text(tool.label)
+    }
+}
+
+@Composable
+private fun AtlasSample(sample: AtlasMap, modifier: Modifier) {
+    val renderer = remember { AtlasRenderer() }
+    Canvas(modifier) {
+        val canvas = drawContext.canvas.nativeCanvas
+        val token = canvas.save()
+        val scale = minOf(size.width / sample.paper.width, size.height / sample.paper.height)
+        canvas.translate(center.x - sample.paper.width * scale / 2, center.y - sample.paper.height * scale / 2)
+        canvas.scale(scale, scale)
+        renderer.draw(canvas, sample, line = 1.5.dp.toPx() / scale, grid = true)
+        canvas.restoreToCount(token)
+    }
+}
+
+@Composable
+private fun AtlasGridSheet(map: AtlasMap, close: () -> Unit, apply: (AtlasGrid) -> Unit) {
+    var grid by remember(map.grid) { mutableStateOf(map.grid) }
+    val c = MaterialTheme.colorScheme
+    PaperSheet("格网与吸附", close) {
+        AtlasSample(map.copy(grid = grid), Modifier.fillMaxWidth().height(144.dp))
+        Row(Modifier.fillMaxWidth()) {
+            AtlasGridType.entries.forEach { type ->
+                val active = grid.type == type
+                InkChoice(
+                    active,
+                    { grid = grid.copy(type = type) },
+                    { Text(type.label) },
+                    Modifier.weight(1f).then(if (active) Modifier.background(c.primaryContainer, NoteShape) else Modifier),
+                )
+            }
+        }
+        if (grid.type != AtlasGridType.Off) {
+            Text("格宽  ${grid.step} px", style = MaterialTheme.typography.titleSmall)
+            Slider(
+                value = grid.step.toFloat(),
+                onValueChange = { grid = grid.copy(step = it.roundToInt()) },
+                valueRange = 40f..160f,
+                steps = 5,
+                modifier = Modifier.semantics { contentDescription = "格宽（像素）" },
+            )
+            AtlasSwitch("吸附到格心", grid.snap) { grid = grid.copy(snap = it) }
+            AtlasSwitch("导出 PNG 时保留格线", grid.export) { grid = grid.copy(export = it) }
+            Text("标记、文字和图形端点可吸附。手绘与填色不受格线限制。", style = MaterialTheme.typography.bodyMedium)
+        }
+        InkButton({ apply(grid) }, Modifier.fillMaxWidth()) { Text("应用格网") }
+    }
+}
+
+@Composable
+private fun AtlasSwitch(title: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, Modifier.weight(1f))
+        Switch(checked, onCheckedChange = null)
+    }
 }
 
 private fun AtlasDesk.zoom(factor: Float) {
@@ -443,11 +537,19 @@ private fun AtlasColors(current: Int, select: (Int) -> Unit) {
 }
 
 @Composable
-private fun AtlasStyle(original: AtlasMark, close: () -> Unit, accept: (AtlasMark) -> Unit) {
+private fun AtlasStyle(original: AtlasMark, paperColor: Int, close: () -> Unit, accept: (AtlasMark) -> Unit) {
     val tool = original.tool
     var mark by remember(original) { mutableStateOf(original) }
     val tint = MaterialTheme.colorScheme.onSurface.toArgb()
     PaperSheet("${tool.label} · 笔墨", close) {
+        if (tool.terrain) {
+            val sample = remember(mark.tool, mark.color, mark.size, paperColor) {
+                val path = listOf(AtlasPoint(210f, 700f), AtlasPoint(930f, 500f), AtlasPoint(1710f, 750f))
+                AtlasMap("", background = paperColor, marks = listOf(mark.copy(points = path, angle = 0f)))
+            }
+            AtlasSample(sample, Modifier.fillMaxWidth().height(108.dp))
+            Text("轻点落一处，拖动连成片。用选择工具整笔移动或旋转。", style = MaterialTheme.typography.bodyMedium)
+        }
         if (tool == AtlasTool.Stamp)
             AtlasSeal.entries.chunked(5).forEach { row ->
                 Row(Modifier.fillMaxWidth()) {
@@ -493,13 +595,14 @@ private fun AtlasStyle(original: AtlasMark, close: () -> Unit, accept: (AtlasMar
         if (tool != AtlasTool.Erase)
             AtlasColors(mark.color) { mark = mark.copy(color = (mark.color and -0x1000000) or (it and 0xffffff)) }
         if (tool != AtlasTool.Bucket && tool != AtlasTool.Land) {
-            Text("${if (tool.single) "大小" else "笔宽"}  ${mark.size.roundToInt()} px")
+            Text("${if (tool.single || tool.terrain) "大小" else "笔宽"}  ${mark.size.roundToInt()} px")
             Slider(
                 mark.size,
                 { mark = mark.copy(size = it) },
                 valueRange =
                     when {
                         tool.single -> 12f..280f
+                        tool.terrain -> 36f..240f
                         tool == AtlasTool.Erase -> 4f..240f
                         else -> 1f..80f
                     },

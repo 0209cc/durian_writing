@@ -21,7 +21,13 @@ data class Chapter(
     internal val checkedMemory by lazy { memory?.takeIf { it.source == body.memoryStamp() } }
 }
 
-data class Illustration(val name: String, val image: String, val id: String = uid())
+data class Illustration(
+    val name: String,
+    val image: String,
+    val id: String = uid(),
+    val title: String = "",
+    val description: String = "",
+)
 
 data class RemovedChapter(val chapter: Chapter, val position: Int, val placeholderId: String? = null)
 
@@ -91,6 +97,7 @@ data class Book(
     val autoMemory: Boolean = true,
     val shelfWorkspace: Boolean = false,
     val memos: List<LooseMemo> = emptyList(),
+    val trashedAt: Long = 0L,
 ) {
     val chapter
         get() = chapters[current]

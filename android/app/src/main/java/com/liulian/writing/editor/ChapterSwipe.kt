@@ -1,6 +1,6 @@
 package com.liulian.writing
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,9 +11,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
@@ -30,15 +31,19 @@ internal fun ChapterSwipe(
     content: @Composable () -> Unit,
 ) {
     val width = 88.dp
-    val limit = with(LocalDensity.current) { width.toPx() }
+    val limit = with(LocalDensity.current) { width.roundToPx().toFloat() }
     val open = enabled && revealed.value == id
-    var drag by remember(id, enabled) { mutableStateOf<Float?>(null) }
-    val shift by
-        animateFloatAsState(
-            drag ?: if (open) limit else 0f,
-            tween(if (drag == null) 160 else 0),
-            label = "回收操作",
-        )
+    val target = if (open) limit else 0f
+    var shift by remember(id, enabled, limit) { mutableFloatStateOf(target) }
+    var dragging by remember(id, enabled, limit) { mutableStateOf(false) }
+    // 手指拖动时直接跟随；松手或另一个章节展开时才吸附到端点。
+    if (!dragging && shift != target) {
+        LaunchedEffect(target) {
+            animate(shift, target, animationSpec = tween(160)) { value, _ ->
+                if (!dragging) shift = value
+            }
+        }
+    }
     val background = MaterialTheme.colorScheme.error
     val ink = MaterialTheme.colorScheme.onError
     Box(
@@ -47,48 +52,39 @@ internal fun ChapterSwipe(
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val wasOpen = revealed.value == id
-                var offset = if (wasOpen) limit else 0f
                 val start =
                     awaitHorizontalTouchSlopOrCancellation(down.id) { change, delta ->
-                        if (delta < 0 || wasOpen) {
+                        if (delta < 0 || wasOpen || shift > 0f) {
                             change.consume()
-                            offset = (offset - delta).coerceIn(0f, limit)
+                            dragging = true
+                            shift = (shift - delta).coerceIn(0f, limit)
                         }
                     } ?: return@awaitEachGesture
                 if (!wasOpen) revealed.value = null
-                drag = offset
                 try {
                     val completed =
                         horizontalDrag(start.id) { change ->
-                            offset = (offset - change.positionChange().x).coerceIn(0f, limit)
-                            drag = offset
+                            shift = (shift - change.positionChange().x).coerceIn(0f, limit)
                             change.consume()
                         }
-                    if (completed) revealed.value = if (offset >= limit * .4f) id else null
+                    if (completed) revealed.value = if (shift >= limit * .4f) id else null
                 } finally {
-                    drag = null
+                    dragging = false
                 }
             }
         }
     ) {
-        // 保留标题方便作者核对要移进回收站的是哪章
-        Box(
-            Modifier.layout { measurable, constraints ->
-                val available = (constraints.maxWidth - shift.roundToInt()).coerceAtLeast(0)
-                val row = measurable.measure(constraints.copy(minWidth = 0, maxWidth = available))
-                layout(constraints.maxWidth, row.height) { row.place(0, 0) }
-            }
-        ) {
-            content()
-        }
-        if (shift > 0f || open) {
+        // 目录行可能透明：后层按钮固定在右侧，只绘制前景让出的部分。
+        if (dragging || shift > 0f || open) {
             Box(Modifier.matchParentSize(), contentAlignment = androidx.compose.ui.AbsoluteAlignment.CenterRight) {
                 Column(
                     Modifier.width(width)
                         .fillMaxHeight()
-                        .absoluteOffset { IntOffset((limit - shift).roundToInt(), 0) }
+                        .drawWithContent {
+                            clipRect(left = size.width - shift.roundToInt()) { this@drawWithContent.drawContent() }
+                        }
                         .background(background)
-                        .clickable(enabled = open, role = Role.Button) {
+                        .clickable(enabled = open && !dragging && shift == limit, role = Role.Button) {
                             revealed.value = null
                             recycle()
                         },
@@ -100,5 +96,6 @@ internal fun ChapterSwipe(
                 }
             }
         }
+        Box(Modifier.fillMaxWidth().absoluteOffset { IntOffset(-shift.roundToInt(), 0) }) { content() }
     }
 }
