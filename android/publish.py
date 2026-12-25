@@ -155,8 +155,14 @@ def pack(build, target):
         check(filecmp.cmp(APP / rel, build / rel, shallow=False), rel)
     with ZipFile(target, "x", ZIP_DEFLATED, compresslevel=5) as z:
         check((ROOT / "LICENSE").read_bytes() == (APP / "app/src/main/assets/GPL-3.0.txt").read_bytes(), "License mismatch")
-        for name in ("LICENSE", "README.md", "GUIDE.md", "docs/editor.png", "docs/theme-picker.png", "docs/stats-options.png"):
+        for name in ("LICENSE", "README.md", "GUIDE.md"):
             z.write(ROOT / name, name)
+        # 只打包首页引用的截图，避免漏图或收进未发布的素材。
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for name in sorted(set(re.findall(r'<img\s+src="(docs/[a-z0-9-]+\.png)"', readme))):
+            path = ROOT / name
+            check(path.resolve() == path, path)
+            z.write(path, name)
         for rel in sorted(src | set(map(Path, EXTRA))):
             path = APP / rel
             check(
