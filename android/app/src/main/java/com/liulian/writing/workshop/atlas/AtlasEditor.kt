@@ -31,7 +31,7 @@ internal class AtlasDesk(private val store: AtlasStore, initial: AtlasMap, priva
     var saved by mutableStateOf(initial)
         private set
 
-    var brush by mutableStateOf(AtlasMark(AtlasTool.Pen, emptyList()))
+    var brush by mutableStateOf(AtlasMark(if (initial.marks.any { it.engraved }) AtlasTool.Select else AtlasTool.Pen, emptyList()))
     var selected by mutableIntStateOf(-1)
     var letter by mutableStateOf<AtlasMark?>(null)
     var view by mutableStateOf(AtlasView())
@@ -419,7 +419,7 @@ private fun AtlasTerrainSample(tool: AtlasTool) {
 }
 
 @Composable
-private fun AtlasSample(sample: AtlasMap, modifier: Modifier) {
+internal fun AtlasSample(sample: AtlasMap, modifier: Modifier) {
     val renderer = remember { AtlasRenderer() }
     Canvas(modifier) {
         val canvas = drawContext.canvas.nativeCanvas

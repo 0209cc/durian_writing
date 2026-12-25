@@ -14,6 +14,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -23,6 +25,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -51,7 +54,7 @@ private fun AtlasLibrary(vm: Notebook, owner: String, back: () -> Unit, navigate
     var active by rememberSaveable { mutableStateOf(arrival.savedId) }
     SideEffect { arrival.savedId = "" }
     var choosing by remember { mutableStateOf(false) }
-    var panel by remember { mutableStateOf("") }
+    var panel by rememberSaveable { mutableStateOf("") }
     var generating by rememberSaveable { mutableStateOf(false) }
     var target by remember { mutableStateOf<AtlasMap?>(null) }
     LaunchedEffect(store, retry) {
@@ -128,11 +131,8 @@ private fun AtlasLibrary(vm: Notebook, owner: String, back: () -> Unit, navigate
         }
     val selected = target
     when (panel) {
-        "new",
-        "edit" ->
-            AtlasDetails(selected, busy, failure, ::dismiss) { next ->
-                change(next.id, next, selected == null)
-            }
+        "new" -> AtlasDetails(null, busy, failure, ::dismiss) { next -> change(next.id, next, open = true) }
+        "edit" -> if (selected != null) AtlasDetails(selected, busy, failure, ::dismiss) { next -> change(next.id, next) }
         "menu" ->
             if (selected != null)
                 PaperSheet(selected.name, ::dismiss) {
@@ -247,7 +247,7 @@ private fun AtlasLibrary(vm: Notebook, owner: String, back: () -> Unit, navigate
                                 Icon(InkIcon.Map, null, Modifier.size(42.dp), c.tertiary)
                                 Text("为故事画一张舆图", style = MaterialTheme.typography.titleLarge)
                                 Text(
-                                    "勾勒山河，标出城池与人物的行路。",
+                                    "先生成山河或疆域，再按故事改画。",
                                     color = c.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
@@ -320,7 +320,7 @@ private fun AtlasLibrary(vm: Notebook, owner: String, back: () -> Unit, navigate
 }
 
 @Composable
-private fun AtlasDetails(
+internal fun AtlasDetails(
     map: AtlasMap?,
     busy: Boolean,
     failure: String,
@@ -330,14 +330,56 @@ private fun AtlasDetails(
     var name by rememberSaveable { mutableStateOf(map?.name.orEmpty()) }
     var note by rememberSaveable { mutableStateOf(map?.note.orEmpty()) }
     var paper by rememberSaveable { mutableStateOf(map?.paper ?: AtlasPaper.Landscape) }
+    var template by rememberSaveable { mutableStateOf(AtlasTemplate.Relief) }
+    var seed by rememberSaveable { mutableIntStateOf(kotlin.random.Random.nextInt()) }
+    val generated = map == null && template != AtlasTemplate.Blank
+    val draft = when {
+        map != null -> map
+        !generated -> remember(paper) { AtlasMap("", paper = paper) }
+        else -> key(template, paper, seed) {
+            val style = template
+            val format = paper
+            val number = seed
+            produceState<AtlasMap?>(null) {
+                value = withContext(Dispatchers.Default) { style.create(format, number) }
+            }.value
+        }
+    }
+    val title = name.trim().ifEmpty { if (generated) draft?.name.orEmpty() else "" }
+    val c = MaterialTheme.colorScheme
     PaperSheet(if (map == null) "新建地图" else "修改图名与题记", close) {
+        if (map == null) {
+            Row(Modifier.fillMaxWidth()) {
+                AtlasTemplate.entries.forEach { option ->
+                    val active = template == option
+                    InkChoice(active, { template = option }, { Text(option.label) },
+                        Modifier.weight(1f).then(if (active) Modifier.background(c.primaryContainer, NoteShape) else Modifier), !busy)
+                }
+            }
+            if (generated) {
+                Box(Modifier.fillMaxWidth().height(200.dp).clip(NoteShape).background(c.surfaceVariant.copy(alpha = .45f)),
+                    contentAlignment = Alignment.Center) {
+                    if (draft == null) InkProgress(Modifier.fillMaxWidth())
+                    else AtlasSample(draft, Modifier.fillMaxSize().semantics { contentDescription = "${template.label}地图预览，${paper.label}" })
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("可点选区域改色，拖动地名。", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    TextButton({ seed++ }, enabled = !busy && draft != null) { Text("换一张") }
+                }
+            }
+            Row(Modifier.fillMaxWidth()) {
+                AtlasPaper.entries.forEach {
+                    InkChoice(it == paper, { paper = it }, { Text(it.label) }, Modifier.weight(1f), !busy)
+                }
+            }
+        }
         PaperField(
             name,
             { name = it.coverLimit(42) },
             Modifier.fillMaxWidth(),
             enabled = !busy,
             label = { Text("图名") },
-            placeholder = { Text("如：云州水陆图") },
+            placeholder = { Text(if (generated) draft?.name ?: "生成中…" else "如：云州水陆图") },
             singleLine = true,
         )
         PaperField(
@@ -349,28 +391,23 @@ private fun AtlasDetails(
             maxLines = 4,
         )
         if (map == null) {
-            Row(Modifier.fillMaxWidth()) {
-                AtlasPaper.entries.forEach {
-                    InkChoice(it == paper, { paper = it }, { Text(it.label) }, Modifier.weight(1f), !busy)
-                }
-            }
             Text("${paper.width} × ${paper.height} 像素 · 编辑时自动保存到本书图册", style = MaterialTheme.typography.bodySmall)
         }
         if (failure.isNotEmpty()) Text(failure, color = MaterialTheme.colorScheme.error)
         InkButton(
             {
                 accept(
-                    (map ?: AtlasMap(name, paper = paper)).copy(
-                        name = name.trim(),
+                    requireNotNull(draft).copy(
+                        name = title,
                         note = note.trim(),
                         updated = System.currentTimeMillis(),
                     )
                 )
             },
             Modifier.fillMaxWidth(),
-            enabled = !busy && name.isNotBlank(),
+            enabled = !busy && draft != null && title.isNotEmpty(),
         ) {
-            Text(if (map == null) "铺纸开绘" else "保存")
+            Text(if (generated) "使用此图并编辑" else if (map == null) "铺纸开绘" else "保存")
         }
     }
 }

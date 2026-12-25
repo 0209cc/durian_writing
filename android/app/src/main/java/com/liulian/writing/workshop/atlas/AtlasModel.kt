@@ -101,6 +101,7 @@ internal data class AtlasMark(
     val seal: AtlasSeal = AtlasSeal.City,
     val text: String = "",
     val angle: Float = 0f,
+    val engraved: Boolean = false,
 ) {
     // 填色时按行记录连续的像素范围并包含左端但不含右端
     // 只保存填过的区域而不把整张地图合成图片
@@ -178,6 +179,7 @@ internal data class AtlasMap(
                                 .put("seal", mark.seal.name)
                                 .put("text", mark.text)
                                 .put("angle", mark.angle.toDouble())
+                                .apply { if (mark.engraved) put("engraved", true) }
                         )
                     }
                 },
@@ -213,6 +215,7 @@ internal data class AtlasMap(
                         AtlasSeal.valueOf(m.getString("seal")),
                         m.getString("text"),
                         m.getDouble("angle").toFloat().also { require(it.isFinite()) },
+                        m.optBoolean("engraved", false),
                     )
                 }
             return AtlasMap(
