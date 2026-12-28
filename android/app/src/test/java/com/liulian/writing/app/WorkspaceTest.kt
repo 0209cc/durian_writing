@@ -325,11 +325,15 @@ class WorkspaceTest {
                 val vm = androidx.lifecycle.ViewModelProvider(activity)[Notebook::class.java]
                 vm.edit(vm.book.withChat(Chat(messages = listOf(Message(true, "路线？"), Message(false, reply)))))
             }
+            val previous = runOnIdle { org.robolectric.shadows.ShadowToast.shownToastCount() }
             onNodeWithContentDescription("复制回复").performClick()
+            onNodeWithContentDescription("已复制回复").assertIsDisplayed()
+            mainClock.advanceTimeBy(2000)
+            onNodeWithContentDescription("复制回复").assertIsDisplayed()
             runOnIdle {
                 val clipboard = checkNotNull(activity.getSystemService(android.content.ClipboardManager::class.java))
                 assertEquals(reply, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
-                assertEquals("已复制回复", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+                assertEquals(previous, org.robolectric.shadows.ShadowToast.shownToastCount())
                 activity.copyPlainText("", "不应出现")
                 assertEquals("没有可复制的内容", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
                 assertEquals(reply, clipboard.primaryClip?.getItemAt(0)?.text?.toString())

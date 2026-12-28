@@ -7,6 +7,24 @@ import org.junit.Test
 
 class AgentReplyTest {
     @Test
+    fun longOutlineKeepsSectionsAndFencedTextWhileStreaming() {
+        val intro = "铺垫。\n\n".repeat(250)
+        val details = (1..60).map { "- 第${it}章" }
+        val outline = intro + "---\n\n  ##\t第四卷\n\n" + details.joinToString("\n\n\n")
+        val example = "## 字面标题\n\n---\n- 保留列表"
+        val stream = "$outline\n\n```txt\n$example"
+        val parts = replyParts(stream).drop(250)
+        assertEquals(ReplyPart(ReplyKind.Rule, ""), parts.first())
+        assertEquals(ReplyPart(ReplyKind.Heading, "第四卷", "##"), parts[1])
+        val batches = parts.drop(2).dropLast(1)
+        assertTrue(batches.size in 2 until details.size)
+        assertEquals(details, batches.flatMap { it.body.lines() })
+        assertEquals(ReplyPart(ReplyKind.Code, example, "txt"), parts.last())
+        val completed = replyParts("$stream\n```\n\n### 下一节").drop(250)
+        assertEquals(parts + ReplyPart(ReplyKind.Heading, "下一节", "###"), completed)
+    }
+
+    @Test
     fun streamingKeepsShortDraftButNotMarkerFragments() {
         val intro = "这是第一稿。\n"
         val start = "【小说正文】"

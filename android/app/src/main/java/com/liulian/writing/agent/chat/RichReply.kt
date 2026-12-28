@@ -6,10 +6,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.*
 
@@ -25,7 +32,7 @@ internal enum class ReplyKind {
 
 internal data class ReplyPart(val kind: ReplyKind, val body: String, val label: String = "")
 
-private val titlePattern = Regex("^(#{1,6}) +(.+)$")
+private val titlePattern = Regex("^ {0,3}(#{1,6})[ \\t]+(.+)$")
 private val listPattern = Regex("^ *([-*+] |[0-9]{1,4}[.)、] ?)(.+)$")
 private val divider = Regex(":?-{3,}:?")
 
@@ -41,17 +48,15 @@ internal fun replyParts(source: String): List<ReplyPart> {
         paragraph.clear()
     }
     while (i < lines.size) {
+        // 长回复只合并普通段落和列表，标题、围栏等仍独立排版；分批以免流式更新重排整个尾部。
+        val compact = result.size >= 250
+        if (compact && paragraph.size >= 24) flush()
         val line = lines[i++]
         val head = titlePattern.matchEntire(line)
         val item = listPattern.matchEntire(line)
         val next = lines.getOrNull(i).orEmpty()
         when {
-            result.size >= 250 -> {
-                flush()
-                result.add(ReplyPart(ReplyKind.Prose, lines.drop(i - 1).joinToString("\n")))
-                break
-            }
-            line.isBlank() -> flush()
+            line.isBlank() -> if (!compact) flush()
             line.trimStart().startsWith("```") -> {
                 flush()
                 val start = i
@@ -77,6 +82,7 @@ internal fun replyParts(source: String): List<ReplyPart> {
                 flush()
                 result.add(ReplyPart(ReplyKind.Quote, line.drop(2)))
             }
+            item != null && compact -> paragraph.add(line)
             item != null -> {
                 flush()
                 val mark = item.groupValues[1].trim()
@@ -123,40 +129,70 @@ private fun inlineReply(text: String, c: ColorScheme, codeFont: FontFamily) = bu
     append(formatReply(text.substring(pos), c, codeFont))
 }
 
+private fun replyGap(previous: ReplyKind?, current: ReplyKind, bodyLine: Dp): Dp = when {
+    // 连续标题共享一行留白，不因 Markdown 空行或分隔线而叠加或缩小。
+    previous == ReplyKind.Heading || current == ReplyKind.Heading -> bodyLine
+    previous == null -> 0.dp
+    previous == ReplyKind.ListItem && current == ReplyKind.ListItem -> 2.dp
+    else -> 4.dp
+}
+
+@Composable
+private fun ReplyHeading(content: AnnotatedString, level: Int, study: Boolean) {
+    val c = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val style = when {
+        study -> type.titleMedium.copy(fontSize = if (level <= 2) 18.sp else 16.sp, lineHeight = 26.sp)
+        level == 1 -> type.headlineMedium
+        level == 2 -> type.headlineSmall
+        else -> type.titleLarge
+    }
+    val stroke = painterResource(R.drawable.stroke)
+    val tint = remember(c) { ColorFilter.tint(c.primary) }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        content,
+        Modifier.semantics { heading() }.drawBehind {
+            val lines = layout ?: return@drawBehind
+            val height = 4.dp.toPx()
+            for (i in 0 until lines.lineCount) {
+                val left = lines.getLineLeft(i)
+                val width = lines.getLineRight(i) - left
+                if (width <= 0f) continue
+                val top = if (i == lines.lineCount - 1) size.height - height else lines.getLineBottom(i) - height / 2
+                translate(left, top) {
+                    with(stroke) { draw(Size(width, height), alpha = .65f, colorFilter = tint) }
+                }
+            }
+        }.padding(bottom = 4.dp),
+        onTextLayout = { layout = it },
+        style = style.copy(lineBreak = LineBreak.Heading),
+        color = if (study) c.tertiary else c.onSurface,
+        fontWeight = FontWeight.SemiBold,
+    )
+}
+
 @Composable
 internal fun RichReply(source: String, incomplete: Boolean, study: Boolean = false) {
     val c = MaterialTheme.colorScheme
     val ink = if (incomplete) c.onSurfaceVariant else c.onSurface
     val codeFont = CodeFont
     val parts = remember(source) { replyParts(source) }
-    val base = MaterialTheme.typography.bodyLarge.copy(lineHeight = 27.sp, color = ink)
-    Column(Modifier.fillMaxWidth().padding(horizontal = if (study) 0.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        parts.forEach { part ->
+    val base = MaterialTheme.typography.bodyLarge.copy(color = ink)
+    val bodyLine = with(LocalDensity.current) { base.lineHeight.toDp() }
+    Column(Modifier.fillMaxWidth().padding(horizontal = if (study) 0.dp else 8.dp)) {
+        parts.forEachIndexed { index, part ->
+            val gap = replyGap(parts.getOrNull(index - 1)?.kind, part.kind, bodyLine)
+            if (gap > 0.dp) Spacer(Modifier.height(gap))
             val content =
                 remember(part, c, codeFont) {
                     if (part.kind in listOf(ReplyKind.Code, ReplyKind.Table) || study && part.kind == ReplyKind.Prose) AnnotatedString("")
                     else inlineReply(part.body, c, codeFont)
                 }
             when (part.kind) {
-                ReplyKind.Rule -> HorizontalDivider(Modifier.padding(vertical = 5.dp))
+                ReplyKind.Rule -> HorizontalDivider()
                 ReplyKind.Prose -> if (study) StudyProse(part.body) else Text(content, style = base)
-                ReplyKind.Heading ->
-                    Text(
-                        content,
-                        Modifier.padding(top = 6.dp).semantics { heading() },
-                        style =
-                            base.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = if (study) c.tertiary else ink,
-                                fontSize = if (study) (if (part.label.length <= 2) 18.sp else 16.sp)
-                                    else when (part.label.length) {
-                                        1 -> 23.sp
-                                        2 -> 20.sp
-                                        else -> 18.sp
-                                    },
-                                lineHeight = if (study) 26.sp else 30.sp,
-                            ),
-                    )
+                ReplyKind.Heading -> ReplyHeading(content, part.label.length, study)
                 ReplyKind.ListItem ->
                     Row {
                         Text(
@@ -230,5 +266,6 @@ internal fun RichReply(source: String, incomplete: Boolean, study: Boolean = fal
                 }
             }
         }
+        if (parts.lastOrNull()?.kind == ReplyKind.Heading) Spacer(Modifier.height(bodyLine))
     }
 }

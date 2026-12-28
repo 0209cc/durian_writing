@@ -206,15 +206,11 @@ internal fun AgentList(
 internal fun ChildChat(vm: Notebook, thread: AgentThread, back: () -> Unit) {
     BackHandler(onBack = back)
     val c = MaterialTheme.colorScheme
-    val list = rememberLazyListState()
     val focus = LocalFocusManager.current
     var draft by rememberSaveable(thread.id) { mutableStateOf("") }
     var needsModel by remember(thread.id, vm.models) { mutableStateOf(false) }
     val sending = vm.talkingTo == thread.id
     val partial = if (sending) vm.partial else ""
-    LaunchedEffect(thread.lines.size, thread.running, partial.length) {
-        if (!list.isScrollInProgress) list.scrollToItem(thread.lines.size)
-    }
     Column(
         Modifier.widthIn(max = 720.dp).fillMaxSize().padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -237,11 +233,12 @@ internal fun ChildChat(vm: Notebook, thread: AgentThread, back: () -> Unit) {
                 )
             }
         }
-        LazyColumn(
+        val hasStatus = partial.isNotEmpty() || thread.running || thread.error.isNotEmpty()
+        ChatTimeline(
             Modifier.fillMaxWidth().weight(1f),
-            state = list,
-            contentPadding = PaddingValues(8.dp, 18.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            endIndex = thread.lines.size + if (hasStatus) 1 else 0,
+            streamKey = Triple(partial.length, thread.running, thread.error),
+            horizontalPadding = 8.dp,
         ) {
             itemsIndexed(thread.lines) { _, line ->
                 Column(
@@ -258,12 +255,11 @@ internal fun ChildChat(vm: Notebook, thread: AgentThread, back: () -> Unit) {
                     }
                 }
             }
-            item {
+            if (hasStatus) item {
                 when {
                     partial.isNotEmpty() -> RichReply(partial, false)
                     thread.running -> InkProgress(Modifier.width(80.dp))
-                    thread.error.isNotEmpty() -> Text(thread.error, color = c.error)
-                    else -> Spacer(Modifier.height(1.dp))
+                    else -> Text(thread.error, color = c.error)
                 }
             }
         }

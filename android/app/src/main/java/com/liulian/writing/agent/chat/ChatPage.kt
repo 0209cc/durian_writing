@@ -255,29 +255,10 @@ private fun ChatContent(
             if (chat.messages.isEmpty()) {
                 Welcome(open, show, vm.route.key.isBlank(), vm.library.prompts, vm.workspace.options(book.id).access) { if (current()) vm.bindCard(it) }
             } else {
-                val list = rememberLazyListState()
-                var follow by remember { mutableStateOf(true) }
-                LaunchedEffect(list) {
-                    snapshotFlow { list.isScrollInProgress to list.canScrollForward }
-                        .collect { (moving, more) -> if (moving) follow = !more }
-                }
-                LaunchedEffect(
-                    chat.messages.size,
-                    if (parentBusy) vm.partial.length else 0,
-                    vm.steps.size,
-                    vm.details.size,
-                    parentBusy,
-                ) {
-                    if (follow) {
-                        list.scrollToItem(chat.messages.size + if (parentBusy) 1 else 0)
-                        follow = true
-                    }
-                }
-                LazyColumn(
+                ChatTimeline(
                     Modifier.fillMaxSize(),
-                    state = list,
-                    contentPadding = PaddingValues(vertical = 18.dp, horizontal = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    endIndex = chat.messages.size + if (parentBusy) 1 else 0,
+                    streamKey = if (parentBusy) Triple(vm.partial.length, vm.steps.size, vm.details.size) else null,
                 ) {
                     itemsIndexed(chat.messages) { i, m ->
                         MessageBlock(
@@ -317,7 +298,6 @@ private fun ChatContent(
                                 request = chat.messages.lastOrNull()?.takeIf { it.user },
                             )
                         }
-                    item { Spacer(Modifier.height(1.dp)) }
                 }
             }
         }
@@ -543,7 +523,6 @@ private fun MessageBlock(
         }
     val reply = remember(sections) { sections.joinToString("\n\n") { it.plain } }
     val c = MaterialTheme.colorScheme
-    val context = LocalContext.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.user) Alignment.End else Alignment.Start) {
         val groups = remember(message.details) { message.details.withIndex().groupBy { it.value.position } }
         for (i in 0..message.steps.size) {
@@ -581,16 +560,14 @@ private fun MessageBlock(
                 else if (section.text.isNotBlank()) SelectionContainer { RichReply(section.text, message.incomplete) }
             }
         }
-        message.files.forEach { file ->
+        if (message.user) message.files.forEach { file ->
             ChatAttachment(file, draft = false, preview = { preview(file) }) { download(file) }
         }
         if (!message.user && !pending && message.incomplete && message.interruption.isNotBlank())
             Text(message.interruption, color = c.error, style = MaterialTheme.typography.bodySmall)
         if (!message.user && !pending)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { context.copyPlainText(reply, "已复制回复") }, enabled = reply.isNotEmpty()) {
-                    Icon(InkIcon.Copy, "复制回复", Modifier.size(19.dp))
-                }
+                CopyReply(reply)
                 if (reply.isNotBlank() && reply.length <= 120000 && '\u0000' !in reply) {
                     IconButton({ download(ChatFile("写作回复.md", reply)) }) {
                         Icon(InkIcon.Download, "另存回复为 Markdown", Modifier.size(19.dp))
@@ -609,6 +586,34 @@ private fun MessageBlock(
                 if (sections.none { it.manuscript })
                     Text("${reply.length} 字", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
             }
+        if (!message.user) DeliveredFiles(message.files, preview, download)
+    }
+}
+
+@Composable
+private fun CopyReply(reply: String) {
+    val context = LocalContext.current
+    var receipt by remember(reply) { mutableIntStateOf(0) }
+    LaunchedEffect(receipt) {
+        if (receipt != 0) {
+            kotlinx.coroutines.delay(1800)
+            receipt = 0
+        }
+    }
+    IconButton(
+        onClick = {
+            context.copyPlainText(reply, "已复制回复") { message ->
+                if (message == "已复制回复") receipt++
+                else {
+                    receipt = 0
+                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
+        enabled = reply.isNotEmpty(),
+    ) {
+        if (receipt == 0) Icon(InkIcon.Copy, "复制回复", Modifier.size(19.dp))
+        else Icon(InkIcon.Check, "已复制回复", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
     }
 }
 
