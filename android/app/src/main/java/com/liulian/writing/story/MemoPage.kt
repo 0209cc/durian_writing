@@ -81,7 +81,9 @@ internal fun MemoPage(
                 TransformedText(styled.toAnnotatedString(), OffsetMapping.Identity)
             }
         }
-    Surface(Modifier.fillMaxSize(), color = c.surface) {
+    // 纸面由外层铺到系统栏下，便签只补上与素材库相同的页眉山景。
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        InkMargin()
         Column(Modifier.widthIn(max = 720.dp).fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(close) { Icon(InkIcon.ArrowLeft, "返回") }
@@ -103,7 +105,6 @@ internal fun MemoPage(
                     Text(if (preview) "编辑" else "预览")
                 }
             }
-            HorizontalDivider(color = c.outlineVariant)
             Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp)) {
                 Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(
