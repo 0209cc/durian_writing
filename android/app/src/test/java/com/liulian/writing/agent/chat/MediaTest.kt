@@ -16,6 +16,37 @@ class MediaTest {
     private val image = ChatFile("雪.png", "", "image", 201, id)
 
     @Test
+    fun ordinaryFilesGoStraightToSendButBatchAndMemoryReviewsRemain() {
+        val video = ChatFile("潮声.mp4", "", "video", 145, uid())
+        val chat = Chat(files = listOf(image, video, ChatFile("稿件.txt", "初春")))
+        val book = Book(chats = listOf(chat), chapters = listOf(Chapter(title = "第一章", body = "前文")))
+        val review = book.sendReview(chat.requestText(emptyList()), 65536)
+        assertFalse(review.needsConfirmation)
+        assertEquals(chat.files, review.snapshot.chat.files)
+        assertTrue(book.sendReview("续写", 65536).needsConfirmation)
+        assertTrue(review.copy(later = true).needsConfirmation)
+        val long = book.withChat(chat.copy(files = listOf(image, ChatFile("长文.txt", "雨".repeat(20001)))))
+        val batch = long.sendReview("读完附件", 65536)
+        assertTrue(batch.batches > 0 && batch.needsConfirmation)
+    }
+
+    @Test
+    fun noticeFollowsTheSelectedRouteAndActualFrameBudget() {
+        val route = Route("https://models.example.org/private", "vision-test", "secret-key")
+        val video = ChatFile("潮声.mp4", "", "video", 145, uid())
+        val pdf = ChatFile("海.pdf", "", "pdf", 800, uid())
+        val files = listOf(image, video, pdf)
+        val notice = route.attachmentNotice(files)
+        assertTrue("models.example.org" in notice && route.model in notice)
+        assertFalse("private" in notice || route.key in notice || id in notice)
+        assertTrue("缩放图片" in notice && "最多抽 2 帧" in notice && "PDF 前 2 页" in notice)
+        assertTrue("最多抽 4 帧" in route.attachmentNotice(listOf(video)))
+        assertTrue("仅文件信息" in route.attachmentNotice(listOf(image.copy(sourceId = null))))
+        assertTrue("切换图文模型" in route.copy(vision = false).attachmentNotice(files))
+        assertTrue(route.attachmentNotice(emptyList()).isEmpty())
+    }
+
+    @Test
     fun onlyTrustedLibraryCanResolveOriginals() {
         val files = listOf(image, ChatFile("草稿.txt", "正文"))
         val rows = JSONObject().put("files", files.fileArray(local = true))
