@@ -410,7 +410,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun send(approvedFiles: List<ChatFile> = emptyList()) {
-        if (busy) return
+        if (busy || importing || !ready || restoring) return
         if (harness.progress.isNotEmpty()) return notify("请等待环境安装完成")
         val snapshot = book
         if (snapshot.chat.files != approvedFiles) return notify("本轮附件已变化，请重新发送")
@@ -425,6 +425,32 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         if (!route.accepts(approvedFiles)) return notify("请切换图文模型或移除视觉附件")
         if (prompt == "继续" && !snapshot.chat.hasExtraInputs() && snapshot.chat.messages.lastOrNull()?.incomplete == true) {
             continueReply(clearDraft = true)
+        } else if (approvedFiles.any { it.visual }) {
+            // 先准备本轮像素，再提交消息。读取失败时保留整份草稿，不生成空的中断回复。
+            val model = route
+            importing = true
+            viewModelScope.launch {
+                val media = try {
+                    withContext(Dispatchers.IO) {
+                        approvedFiles.firstOrNull { it.visual && !it.canSave }?.let {
+                            throw AttachmentException("备份不含「${it.name}」原件，请移除或重新添加")
+                        }
+                        app.prepareMedia(approvedFiles)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    notify((e as? AttachmentException)?.message ?: "附件读取失败，请重新添加")
+                    return@launch
+                } finally {
+                    importing = false
+                }
+                if (busy || !ready || restoring || book != snapshot || boundCards != bound || model != route || harness.progress.isNotEmpty()) {
+                    notify("对话、模型或附件已变化，请重新发送")
+                    return@launch
+                }
+                launchTurn(snapshot, snapshot.submitted(bound), prompt, media = media)
+            }
         } else launchTurn(snapshot, snapshot.submitted(bound), prompt)
     }
 
@@ -467,7 +493,8 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         )
     }
 
-    private fun launchTurn(snapshot: Book, submitted: Book, prompt: String, review: ReviewTask? = null, resume: Message? = null) {
+    private fun launchTurn(snapshot: Book, submitted: Book, prompt: String, review: ReviewTask? = null, resume: Message? = null,
+        media: MediaTurn = MediaTurn(emptyList())) {
         val model = route
         val options = workspace.options(snapshot.id)
         val prefs = if (options.instructions.isBlank()) library.style else
@@ -626,7 +653,6 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                         val sourcePage = chatOrigin
                         val status = harness.status
                         val selectedPaper = paper.kind.name
-                        val media = withContext(Dispatchers.IO) { app.prepareMedia(snapshot.chat.files) }
                         val tools =
                             withContext(Dispatchers.IO) {
                                 readExtensions(app)
@@ -773,6 +799,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         if (chat.files.size >= 4) return notify("每轮最多添加 4 个文件")
         if (chat.files.any { it.name.equals(file.name, true) }) return notify("已有同名附件，请先移除")
         edit(book.withChat(chat.copy(files = chat.files + file)))
+        save(now = true)
     }
 
     fun detach(file: ChatFile) = edit(book.withChat(book.chat.copy(files = book.chat.files - file)))

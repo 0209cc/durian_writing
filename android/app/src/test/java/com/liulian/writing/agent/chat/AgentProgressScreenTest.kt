@@ -2,6 +2,7 @@ package com.liulian.writing
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import org.junit.Assert.*
 import org.junit.Rule
@@ -9,13 +10,16 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = WritingApplication::class, sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xhdpi")
 class AgentProgressScreenTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun showDetailsAndKeepTheSameNotebookAfterBackgroundRecreation(): Unit = with(compose) {
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun showDetailsAndKeepTheSameNotebookAfterBackgroundRecreation(): Unit = with(compose) {
         waitUntil(20000) { onAllNodesWithText("书架").fetchSemanticsNodes().isNotEmpty() }
         for (tip in listOf("知道了", "使用轻量模式")) if (onAllNodesWithText(tip).fetchSemanticsNodes().isNotEmpty())
             onNodeWithText(tip).performClick()
@@ -27,7 +31,15 @@ class AgentProgressScreenTest {
                 interruption = "连接中断"))
         runOnIdle { vm.save(Library(books = listOf(draft.withChat(Chat(messages = messages))))) }
         onNodeWithText("智能体").performClick()
-        onNodeWithText("继续").assertIsDisplayed().assertHasClickAction()
+        for (theme in listOf(InkTheme.Ink, InkTheme.Paper)) {
+            runOnIdle { vm.save(vm.library.copy(theme = theme.id)) }
+            mainClock.advanceTimeBy(500)
+            onNodeWithText("继续").assertIsDisplayed().assertHasClickAction()
+                .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            val stroke = onNodeWithText("继续", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            assertTrue(stroke.right - stroke.left < 64.dp && stroke.bottom - stroke.top < 48.dp)
+            captureScreen("chat-continue-${theme.name}")
+        }
         for (label in listOf("思考", "修改")) {
             val row = onNode(hasText(label) and hasClickAction())
             row.assert(hasStateDescription("已收起")).performClick()

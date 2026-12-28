@@ -8,7 +8,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -117,9 +116,11 @@ private val Context.attachmentDir
     }
 
 internal fun Context.original(file: ChatFile): File {
-    val src = file.sourceId?.let { File(attachmentDir, it) }
-    if (src == null || !Files.isRegularFile(src.toPath(), NOFOLLOW_LINKS) || src.length() != file.bytes)
-        throw AttachmentException("本机没有附件原件，请重新添加")
+    val id = file.sourceId ?: throw AttachmentException("备份不含「${file.name}」原件，请重新添加")
+    val src = File(attachmentDir, id)
+    if (Files.isSymbolicLink(src.toPath())) throw AttachmentException("附件路径不可用，请重新添加")
+    if (!src.isFile) throw AttachmentException("找不到「${file.name}」，请重新添加")
+    if (!src.canRead() || src.length() != file.bytes) throw AttachmentException("「${file.name}」不可读或不完整，请重新添加")
     return src
 }
 
@@ -169,7 +170,7 @@ internal fun Context.readAttachment(uri: Uri): ChatFile {
         checkNotNull(resolver.openInputStream(uri)).use { input ->
             target.outputStream().use { input.copyAttachment(it) }
         }
-        return inspectAttachment(target, name, mime)
+        return inspectAttachment(target, name, mime).also { original(it) }
     } catch (e: Exception) {
         target.delete()
         throw e

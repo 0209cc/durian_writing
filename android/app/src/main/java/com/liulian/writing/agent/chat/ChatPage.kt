@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.*
 
 private data class Suggestion(val card: WritingCard, val hint: String, val icon: ImageVector)
 
+private data class AttachmentPreview(val file: ChatFile, val draft: Boolean)
+
 private val shortcuts =
     mapOf(
         "preset-6" to ("接着上文写" to InkIcon.Feather),
@@ -113,10 +115,12 @@ private fun ChatContent(
             },
         )
     }
-    var preview by remember(chat.id) { mutableStateOf<ChatFile?>(null) }
-    preview?.let { file ->
+    var preview by remember(chat.id) { mutableStateOf<AttachmentPreview?>(null) }
+    preview?.let { (file, draft) ->
         PaperSheet(file.name, { preview = null }) {
-            Secondary(file.summary)
+            if (file.kind == "image") AttachmentImage(file, Modifier.fillMaxWidth().height(320.dp), expanded = true)
+            if (draft) Secondary(vm.route.attachmentNotice(chat.files))
+            else if (file.kind != "image") Secondary(file.summary)
             if (file.text.isNotEmpty())
                 SelectionContainer {
                     Text(
@@ -133,13 +137,15 @@ private fun ChatContent(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LineButton(
                     {
-                        if (current() && !vm.busy) vm.attach(file)
+                        if (current() && !vm.busy) {
+                            if (draft) vm.detach(file) else vm.attach(file)
+                        }
                         preview = null
                     },
                     Modifier.weight(1f),
                     !vm.busy,
                 ) {
-                    Text("加入本轮")
+                    Text(if (draft) "移除附件" else "加入本轮")
                 }
                 if (file.canSave)
                     InkButton(
@@ -277,7 +283,7 @@ private fun ChatContent(
                         MessageBlock(
                             if (chat.isStudioChat && !m.user) m.copy(files = emptyList()) else m,
                             false,
-                            { preview = it },
+                            { preview = AttachmentPreview(it, draft = false) },
                             download,
                             { applying = it },
                             {
@@ -323,7 +329,10 @@ private fun ChatContent(
             }
         if (vm.talkingTo != null) TextButton({ childId = vm.talkingTo }) { Text("子代理正在回复 · 查看对话") }
         TaskStrip(chat.tasks, parentBusy)
-        Composer(vm, field, { show("tools") }, { open(Page.Models) })
+        Composer(vm, field, { show("tools") }, { open(Page.Models) }) {
+            focus.clearFocus()
+            preview = AttachmentPreview(it, draft = true)
+        }
     }
     var pendingSave by remember { mutableStateOf<String?>(null) }
     var report by remember { mutableStateOf<String?>(null) }
@@ -573,28 +582,7 @@ private fun MessageBlock(
             }
         }
         message.files.forEach { file ->
-            Row(
-                Modifier.fillMaxWidth()
-                    .padding(vertical = 5.dp)
-                    .mistPane()
-                    .clickable { preview(file) }
-                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(InkIcon.FileText, null, Modifier.size(23.dp), c.primary)
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        file.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Secondary((if (message.user) "附件" else "生成文件") + " · ${file.summary} · 点按查看")
-                }
-                if (file.canSave)
-                    IconButton({ download(file) }) { Icon(InkIcon.Download, "保存 ${file.name}", tint = c.primary) }
-            }
+            ChatAttachment(file, draft = false, preview = { preview(file) }) { download(file) }
         }
         if (!message.user && !pending && message.incomplete && message.interruption.isNotBlank())
             Text(message.interruption, color = c.error, style = MaterialTheme.typography.bodySmall)
@@ -615,16 +603,31 @@ private fun MessageBlock(
                         Icon(InkIcon.FilePlus2, null, Modifier.size(19.dp))
                         Text(" 写入作品")
                     }
-                else if (resume != null) Button(
-                    onClick = resume,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    contentPadding = PaddingValues(horizontal = 18.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = c.error, contentColor = c.onError),
-                ) { Text("继续") }
+                else if (resume != null) ContinueStroke(resume)
                 else if (message.incomplete) Text("未完成", color = c.error, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.weight(1f))
                 if (sections.none { it.manuscript })
                     Text("${reply.length} 字", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
             }
+    }
+}
+
+@Composable
+private fun ContinueStroke(resume: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    // 笔触随字号伸展，外层热区与旁边的图标保持一致。
+    Box(
+        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(MaterialTheme.shapes.small)
+            .clickable(role = Role.Button, onClick = resume),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "继续",
+            Modifier.inkWash(c.tertiary).padding(horizontal = 12.dp, vertical = 9.dp),
+            color = c.onTertiary,
+            style = ButtonLabel,
+            maxLines = 1,
+        )
     }
 }

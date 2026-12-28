@@ -20,6 +20,51 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AttachmentImportTest {
     @Test
+    fun draftAndSentImageSurviveLocalReloadAndStartupCleanup() {
+        val app = RuntimeEnvironment.getApplication()
+        val uri = Uri.parse("content://picker/${uid()}")
+        val bytes = android.util.Base64.decode(samplePortrait(), android.util.Base64.DEFAULT)
+        shadowOf(app.contentResolver).registerInputStream(uri, bytes.inputStream())
+        val image = app.readAttachment(uri)
+        fun reload(book: Book): Book {
+            val restored = decodeLibrary(Library(books = listOf(book)).encode())
+            app.pruneAttachments(restored)
+            return restored.book
+        }
+        val draft = reload(Book().withChat(Chat(files = listOf(image))))
+        assertEquals(1, app.prepareMedia(draft.chat.files).count)
+        val sent = reload(draft.submitted(emptyList())).chat.messages.single().files.single()
+        assertArrayEquals(bytes, app.original(sent).readBytes())
+        assertEquals(1, app.prepareMedia(listOf(sent)).count)
+    }
+
+    @Test
+    fun previewReadsRealPixelsWithDifferentBoundsAndRejectsMissingOrDamagedOriginals() {
+        val app = RuntimeEnvironment.getApplication()
+        val bitmap = Bitmap.createBitmap(1920, 1280, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.CYAN)
+        val png = ByteArrayOutputStream()
+        assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, png))
+        bitmap.recycle()
+        val uri = Uri.parse("content://picker/${uid()}")
+        shadowOf(app.contentResolver).registerInputStream(uri, png.toByteArray().inputStream())
+        val file = app.readAttachment(uri)
+        val thumbnail = app.attachmentBitmap(file, expanded = false)
+        val large = app.attachmentBitmap(file, expanded = true)
+        assertTrue(thumbnail.width in 1..320 && large.width in (thumbnail.width + 1)..1280)
+        for (image in listOf(thumbnail, large)) {
+            assertEquals(android.graphics.Color.CYAN, image.getPixel(image.width / 2, image.height / 2))
+            image.recycle()
+        }
+        assertThrows(AttachmentException::class.java) { app.attachmentBitmap(file.copy(sourceId = null), false) }
+        val source = app.original(file)
+        source.writeBytes(ByteArray(png.size()))
+        assertThrows(IllegalArgumentException::class.java) { app.attachmentBitmap(file, false) }
+        assertTrue(source.delete())
+        assertThrows(AttachmentException::class.java) { app.attachmentBitmap(file, true) }
+    }
+
+    @Test
     fun pickedMediaCanBeReadImmediatelyThroughAnAliasedAppDirectory() {
         val app = RuntimeEnvironment.getApplication()
         // 不依赖宿主机创建符号链接的权限，模拟系统目录绝对路径和规范路径不同。

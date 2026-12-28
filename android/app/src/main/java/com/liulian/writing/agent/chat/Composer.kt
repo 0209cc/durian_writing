@@ -65,6 +65,15 @@ internal data class SendReview(
 
 private fun Route.sendTarget() = "发送给 ${runCatching { url().host }.getOrDefault("模型接口")} · $model"
 
+internal fun Route.attachmentWarning(files: List<ChatFile>): String = when {
+    files.isEmpty() -> ""
+    key.isBlank() || model.isBlank() -> "请先设置接收附件的模型"
+    !accepts(files) -> "当前模型仅接收文本，请切换图文模型或移除视觉附件"
+    files.any { it.visual && !it.canSave } -> "备份不含图片、视频或 PDF 原件，请移除或重新添加"
+    files.any { it.kind == "binary" } -> "暂不支持此格式，只能发送文件信息"
+    else -> ""
+}
+
 internal fun Route.attachmentNotice(files: List<ChatFile>): String {
     if (files.isEmpty()) return ""
     if (key.isBlank() || model.isBlank()) return "请先设置接收附件的模型"
@@ -101,7 +110,7 @@ internal fun Book.sendReview(prompt: String, limit: Int): SendReview {
 }
 
 @Composable
-internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, settings: () -> Unit) {
+internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, settings: () -> Unit, preview: (ChatFile) -> Unit) {
     val c = MaterialTheme.colorScheme
     val book = vm.book
     val chat = book.chat
@@ -233,25 +242,12 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(scroll).padding(start = 10.dp, end = 10.dp, top = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     chat.files.forEach { file ->
-                        InputChip(
-                            selected = true,
-                            border = BorderStroke(1.dp, c.outline),
-                            onClick = { if (book.sameChat(vm.book)) vm.detach(file) },
-                            label = {
-                                Text(
-                                    file.name,
-                                    Modifier.widthIn(max = 158.dp),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            leadingIcon = { Icon(InkIcon.FileText, null, Modifier.size(16.dp)) },
-                            trailingIcon = {
-                                Icon(InkIcon.X, "移除附件 ${file.name}", Modifier.size(16.dp))
-                            },
-                        )
+                        ChatAttachment(file, draft = true, preview = { preview(file) }) {
+                            if (book.sameChat(vm.book)) vm.detach(file)
+                        }
                     }
                     vm.boundCards.forEach { card ->
                         CardTag("${card.kind.label} · ${card.title}") {
@@ -259,15 +255,15 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
                         }
                     }
                 }
-                if (chat.files.isNotEmpty()) {
-                    val notice = remember(route, chat.files) { route.attachmentNotice(chat.files) }
+                val notice = route.attachmentWarning(chat.files)
+                if (notice.isNotEmpty()) {
                     key(notice) {
                         Text(
                             notice,
                             Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(max = 80.dp)
                                 .verticalScroll(rememberScrollState()).semantics { liveRegion = LiveRegionMode.Polite },
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (route.accepts(chat.files)) c.onSurfaceVariant else c.error,
+                            color = c.error,
                         )
                     }
                 }

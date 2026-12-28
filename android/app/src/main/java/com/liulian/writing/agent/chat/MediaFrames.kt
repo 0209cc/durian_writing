@@ -151,9 +151,26 @@ private fun pdfPages(file: File, name: String, count: Int): List<MediaFrame> {
     }
 }
 
-private fun readImage(file: File): ByteArray {
+private fun readImage(file: File): ByteArray =
+    decodeImage(file, 1800) { bitmap, orientation -> bitmap.encodeFrame(MAX_EDGE, orientation) }
+
+/** 预览只使用受信任的本机副本，不生成模型请求里的 JPEG，也不把位图写入书库。 */
+internal fun Context.attachmentBitmap(file: ChatFile, expanded: Boolean): Bitmap {
+    require(file.kind == "image")
+    val edge = if (expanded) MAX_EDGE else 320
+    return decodeImage(original(file), edge) { bitmap, orientation ->
+        if (orientation !in 2..8) bitmap
+        else try {
+            bitmap.renderFrame(edge, orientation, Color.TRANSPARENT)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+}
+
+private inline fun <T> decodeImage(file: File, maxEdge: Int, use: (Bitmap, Int) -> T): T {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(file.path, options)
+    file.inputStream().use { BitmapFactory.decodeStream(it, null, options) }
     val edge = maxOf(options.outWidth, options.outHeight)
     require(
         options.outWidth > 0 &&
@@ -163,51 +180,57 @@ private fun readImage(file: File): ByteArray {
     )
     options.inJustDecodeBounds = false
     options.inSampleSize = 1
-    while (edge / options.inSampleSize > 1800) options.inSampleSize *= 2
+    while (edge > maxEdge * options.inSampleSize) options.inSampleSize *= 2
     val orientation = runCatching {
-        ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        file.inputStream().use {
+            ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }
     }
         .getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-    return checkNotNull(BitmapFactory.decodeFile(file.path, options)).encodeFrame(MAX_EDGE, orientation)
+    val bitmap = file.inputStream().use { checkNotNull(BitmapFactory.decodeStream(it, null, options)) }
+    return use(bitmap, orientation)
+}
+
+private fun Bitmap.renderFrame(target: Int, orientation: Int, background: Int): Bitmap {
+    val degrees =
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90,
+            ExifInterface.ORIENTATION_TRANSPOSE -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180,
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270,
+            ExifInterface.ORIENTATION_TRANSVERSE -> 270f
+            else -> 0f
+        }
+    val mirror = when (orientation) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL,
+        ExifInterface.ORIENTATION_FLIP_VERTICAL,
+        ExifInterface.ORIENTATION_TRANSPOSE,
+        ExifInterface.ORIENTATION_TRANSVERSE -> true
+        else -> false
+    }
+    val swap = degrees == 90f || degrees == 270f
+    val scale = minOf(1f, target.toFloat() / maxOf(width, height))
+    val w = ((if (swap) height else width) * scale).roundToInt().coerceAtLeast(1)
+    val h = ((if (swap) width else height) * scale).roundToInt().coerceAtLeast(1)
+    val matrix = Matrix().apply {
+        setTranslate(-width / 2f, -height / 2f)
+        postRotate(degrees)
+        postScale(if (mirror) -scale else scale, scale)
+        postTranslate(w / 2f, h / 2f)
+    }
+    val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    result.eraseColor(background)
+    Canvas(result).drawBitmap(this, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
+    return result
 }
 
 /** 用白色填上透明区域并重新编码以去掉位置等附带信息和内嵌缩略图 */
 private fun Bitmap.encodeFrame(edge: Int, orientation: Int = ExifInterface.ORIENTATION_NORMAL): ByteArray {
     try {
-        val degrees =
-            when (orientation) {
-                ExifInterface.ORIENTATION_ROTATE_90,
-                ExifInterface.ORIENTATION_TRANSPOSE -> 90f
-                ExifInterface.ORIENTATION_ROTATE_180,
-                ExifInterface.ORIENTATION_FLIP_VERTICAL -> 180f
-                ExifInterface.ORIENTATION_ROTATE_270,
-                ExifInterface.ORIENTATION_TRANSVERSE -> 270f
-                else -> 0f
-            }
-        val mirror =
-            orientation in
-                listOf(
-                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL,
-                    ExifInterface.ORIENTATION_FLIP_VERTICAL,
-                    ExifInterface.ORIENTATION_TRANSPOSE,
-                    ExifInterface.ORIENTATION_TRANSVERSE,
-                )
-        val swap = degrees == 90f || degrees == 270f
         for (target in listOf(edge, 768, 512)) {
-            val scale = minOf(1f, target.toFloat() / maxOf(width, height))
-            val w = ((if (swap) height else width) * scale).roundToInt().coerceAtLeast(1)
-            val h = ((if (swap) width else height) * scale).roundToInt().coerceAtLeast(1)
-            val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val result = renderFrame(target, orientation, Color.WHITE)
             try {
-                val matrix =
-                    Matrix().apply {
-                        setTranslate(-width / 2f, -height / 2f)
-                        postRotate(degrees)
-                        postScale(if (mirror) -scale else scale, scale)
-                        postTranslate(w / 2f, h / 2f)
-                    }
-                result.eraseColor(Color.WHITE)
-                Canvas(result).drawBitmap(this, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
                 val out = ByteArrayOutputStream()
                 check(result.compress(Bitmap.CompressFormat.JPEG, 82, out))
                 if (out.size() in 1..FRAME_BYTES) return out.toByteArray()
