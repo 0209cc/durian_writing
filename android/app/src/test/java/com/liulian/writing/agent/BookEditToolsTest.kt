@@ -44,6 +44,16 @@ class BookEditToolsTest {
         assertEquals(4, receipts.size)
     }
 
+    @Test fun updatingThePlotLeavesChapterPlansAndOutlineIntact() = runBlocking {
+        val desk = desk()
+        assertTrue(desk.call("mcp_write_book", edit("保存架构", "三幕")).has("result"))
+        assertTrue(desk.call("mcp_write_book", edit("保存章纲", "启程")).has("result"))
+        assertTrue(desk.call("mcp_write_book", edit("保存情节", "取信后离岛")).has("result"))
+        assertEquals("取信后离岛", desk.read("情节").getString("text"))
+        assertEquals("三幕", desk.read("架构").getString("text"))
+        assertEquals("启程", desk.read("章纲").getString("text"))
+    }
+
     @Test fun ambiguousMissingAndFinalizedReplacementsCannotWrite() = runBlocking {
         val desk = desk()
         for (old in listOf("灯", "船", "", chapter.body)) {

@@ -27,6 +27,7 @@ internal fun bookChanges(old: Book, next: Book, receipt: String): String = build
     diff("资料", old.notes, next.notes)
     diff("设定", old.story.setting, next.story.setting)
     diff("架构", old.story.structure, next.story.structure)
+    diff("全书情节", old.story.plot, next.story.plot)
     fun item(label: String, before: String?, title: String, content: String) = diff(label, before, "$title\n$content")
     if (old.cards !== next.cards) next.cards.forEach { c ->
         val b = old.cards.find { it.id == c.id }

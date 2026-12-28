@@ -387,6 +387,7 @@ private fun ChatContent(
                         "保存摘要" to InkIcon.TextAlignStart,
                         "保存设定" to InkIcon.Settings,
                         "保存架构" to InkIcon.Workflow,
+                        "保存情节" to InkIcon.NotebookText,
                         "保存蓝图" to InkIcon.Map,
                     )
                     .forEach { (mode, icon) ->
@@ -395,6 +396,8 @@ private fun ChatContent(
                             mode,
                             when (mode) {
                                 "保存摘要" -> "替换本章原摘要"
+                                "保存架构" -> "替换全书大纲"
+                                "保存情节" -> "替换全书情节"
                                 "保存蓝图" -> "写入当前章：${book.chapter.title}"
                                 else -> ""
                             },

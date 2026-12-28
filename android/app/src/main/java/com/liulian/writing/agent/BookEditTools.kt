@@ -3,8 +3,8 @@ package com.liulian.writing
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val readTargets = listOf("正文", "章纲", "摘要", "章节便签", "资料", "设定", "架构", "卡片", "便签", "文字素材")
-private val writeModes = listOf("追加正文", "新建章节", "保存摘要", "加入资料", "保存设定", "保存架构", "保存蓝图", "保存章纲", "保存章节便签")
+private val readTargets = listOf("正文", "章纲", "摘要", "章节便签", "资料", "设定", "架构", "情节", "卡片", "便签", "文字素材")
+private val writeModes = listOf("追加正文", "新建章节", "保存摘要", "加入资料", "保存设定", "保存架构", "保存情节", "保存蓝图", "保存章纲", "保存章节便签")
 private val rewriteModes = listOf("替换正文", "局部替换")
 private val cardKinds = CardKind.entries.filterNot { it == CardKind.Prompt }
 private val materialKinds = cardKinds.map { it.label } + listOf("便签", "文字素材")
@@ -31,7 +31,7 @@ internal fun bookDefinitions(access: DraftAccess) = buildList {
     add(
         descriptor(
             "mcp_write_book",
-            notice + "每次一项，text 为纯文本，最多 60000 字。保存章纲即保存蓝图。" +
+            notice + "每次一项，text 为纯文本，最多 60000 字。保存章纲即保存本章蓝图，保存架构和保存情节分别替换全书大纲和全书情节。" +
                 if (full) "修改未定稿正文自动备份。替换正文须先通读本章并提供完整新稿；局部替换的 oldText 须是本章唯一原文，text 为替换片段，空串删除该片段。" else "正文只可追加。",
             "mode", "text",
         ).apply {
@@ -102,6 +102,7 @@ internal fun Book.readBookPart(args: JSONObject, visible: Set<String>): JSONObje
         "资料" -> notes
         "设定" -> story.setting
         "架构" -> story.structure
+        "情节" -> story.plot
         else -> {
             val entries = entriesFor(target, visible)
             if (id == null) {
@@ -155,7 +156,8 @@ internal fun Book.prepareBookEdit(args: JSONObject, access: DraftAccess): BookEd
         "保存章纲" -> applyAnswer(text, "保存蓝图")
         else -> applyAnswer(text, mode)
     }
-    return BookEdit(next, mode, next.chapter.title, text)
+    val target = if (mode in setOf("保存设定", "保存架构", "保存情节", "加入资料")) next.title else next.chapter.title
+    return BookEdit(next, mode, target, text)
 }
 
 internal fun Book.prepareMaterialEdit(args: JSONObject, visible: Set<String>): BookEdit {
