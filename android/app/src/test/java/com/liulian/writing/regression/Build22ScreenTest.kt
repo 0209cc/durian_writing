@@ -36,6 +36,9 @@ class Build22ScreenTest {
             captureScreen("rich")
             onNodeWithContentDescription("上下文用量").performClick()
             onNodeWithText("累计输入").assertExists()
+            onNodeWithText("缓存命中率").assertExists()
+            for (part in listOf("开启后只压缩", "次成功请求返回", "仅统计已回传"))
+                onNodeWithText(part, substring = true).assertDoesNotExist()
             onNodeWithText("压缩对话历史").performClick()
             runOnIdle { check(vm.book.chat.compact && vm.book.chat.messages.last().text == reply) }
             captureScreen("usage", true)

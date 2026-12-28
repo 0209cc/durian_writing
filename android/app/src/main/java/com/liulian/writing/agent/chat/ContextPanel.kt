@@ -2,6 +2,7 @@ package com.liulian.writing
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -109,7 +110,7 @@ internal fun ContextPanel(vm: Notebook) {
     ) {
         PaperPanel(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Secondary("预计下次请求 · 压缩与分批前")
+                Secondary("预计用量")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         if (stats.total == 0) "…" else "${(fraction * 100).toInt()}%",
@@ -129,54 +130,40 @@ internal fun ContextPanel(vm: Notebook) {
                 )
                 if (stats.total > inputBudget(limit))
                     Text("已接近窗口，发送时会自动精简。", color = ink, style = MaterialTheme.typography.bodySmall)
-                if (chat.isStudioChat) Secondary("独立工坊对话，只使用本对话提供的素材，不自动附加作品正文。")
-                else {
+                if (!chat.isStudioChat) {
                     HorizontalDivider()
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(!vm.busy, role = Role.Switch) {
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(chat.compact, enabled = !vm.busy, role = Role.Switch) {
                             if (!vm.busy && book.sameChat(vm.book))
-                                vm.edit(vm.book.withChat(vm.book.chat.copy(compact = !chat.compact)))
+                                vm.edit(vm.book.withChat(vm.book.chat.copy(compact = it)))
                         },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("压缩对话历史", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                         Switch(chat.compact, null, enabled = !vm.busy)
                     }
-                    Secondary("开启后只压缩对话历史，原始记录不变。续写会附带全书有效记忆（含后文记忆，不含未关联的后文原稿）。超长记忆或文章会分批阅读、汇总，可能增加调用及费用。")
                 }
             }
         }
-        SectionCaption("本对话 · 模型报告")
+        if (usage.reports == 0) return@Column
+        SectionCaption("本对话用量")
         PaperPanel(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (usage.reports == 0)
-                    Secondary(if (usage.calls > 0) "此接口没有返回用量。上方仅为估算，不是账单。" else "暂无用量记录。支持用量回传的模型会在回复后显示数据。")
-                else {
-                    val cells =
-                        listOf(
-                            "累计输入" to usage.input.shortTokens(),
-                            "累计输出" to if (usage.outputReports > 0) usage.output.shortTokens() else "—",
-                            "缓存命中率" to usage.cacheRateText(),
-                            "上次输入" to if (usage.last > 0) usage.last.shortTokens() else "—",
-                        )
-                    cells.chunked(2).forEach { pair ->
-                        Row(Modifier.fillMaxWidth()) {
-                            pair.forEach { (title, value) ->
-                                Column(Modifier.weight(1f)) {
-                                    Text(value, style = MaterialTheme.typography.titleLarge)
-                                    Secondary(title)
-                                }
+                val cells = listOf(
+                    "累计输入" to usage.input.shortTokens(),
+                    "累计输出" to if (usage.outputReports > 0) usage.output.shortTokens() else "—",
+                    "缓存命中率" to usage.cacheRateText(),
+                    "上次输入" to if (usage.last > 0) usage.last.shortTokens() else "—",
+                )
+                cells.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth()) {
+                        pair.forEach { (title, value) ->
+                            Column(Modifier.weight(1f)) {
+                                Text(value, style = MaterialTheme.typography.titleLarge)
+                                Secondary(title)
                             }
                         }
                     }
-                    Secondary(
-                        when {
-                            usage.input == 0L -> "输入为 0，无法计算缓存命中率。"
-                            usage.cacheInput == 0L -> "暂无可用的缓存数据，未回传不代表零命中。"
-                            else -> "缓存命中 ${usage.cached} / ${usage.cacheInput} tokens，仅统计已回传缓存数据的输入。"
-                        }
-                    )
-                    Secondary("${usage.reports} / ${usage.calls} 次成功请求返回用量，含分批与工具轮次。")
                 }
             }
         }
