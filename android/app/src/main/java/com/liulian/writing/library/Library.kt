@@ -29,7 +29,12 @@ data class Illustration(
     val description: String = "",
 )
 
-data class RemovedChapter(val chapter: Chapter, val position: Int, val placeholderId: String? = null)
+data class RemovedChapter(
+    val chapter: Chapter,
+    val position: Int,
+    val placeholderId: String? = null,
+    val trashedAt: Long = 0L,
+)
 
 data class AgentDetail(val position: Int, val label: String, val details: String, val change: Boolean = false)
 
@@ -111,7 +116,7 @@ data class Book(
 
     fun withChat(c: Chat) = copy(chats = listOf(c) + chats.filterNot { it.id == c.id })
 
-    fun removeChapter(id: String): Book {
+    fun removeChapter(id: String, now: Long = System.currentTimeMillis()): Book {
         val index = chapters.indexOfFirst { it.id == id }
         if (index < 0) return this
         // 末章被移进回收站后也要留个能继续写的章节
@@ -121,7 +126,7 @@ data class Book(
             chapters = rest,
             current = if (index < current) current - 1 else current.coerceAtMost(rest.lastIndex),
             chats = chats.map { if (id in it.chapterIds) it.copy(chapterIds = it.chapterIds - id) else it },
-            removed = listOf(RemovedChapter(chapters[index], index, placeholder?.id)) + removed,
+            removed = listOf(RemovedChapter(chapters[index], index, placeholder?.id, now)) + removed,
         )
     }
 
@@ -143,6 +148,29 @@ data class Book(
             chapters = rest.toMutableList().apply { add(at, entry.chapter) },
             current = at,
             removed = removed.filterNot { it.chapter.id == id },
+        )
+    }
+
+    // 确认期间若又回收或恢复了章节，需要重新确认。单章和清空共用一次资料清理。
+    internal fun purgeChapters(confirmed: List<RemovedChapter>, only: String? = null): Book {
+        if (removed.isEmpty() || removed != confirmed) return this
+        val ids = when {
+            only == null -> removed.mapTo(hashSetOf()) { it.chapter.id }
+            removed.any { it.chapter.id == only } -> setOf(only)
+            else -> return this
+        }
+        return copy(
+            removed = if (only == null) emptyList() else removed.filterNot { it.chapter.id == only },
+            story = story.copy(
+                cast = story.cast.filterNot { it.chapterId in ids },
+                knowledge = story.knowledge.filterNot { it.chapterId in ids },
+                threads = story.threads.filterNot { it.chapterId in ids }.map { note ->
+                    note.copy(
+                        dueId = note.dueId?.takeUnless(ids::contains),
+                        resolvedId = note.resolvedId?.takeUnless(ids::contains),
+                    )
+                },
+            ),
         )
     }
 

@@ -50,6 +50,7 @@ fun Book.json(local: Boolean = false) =
                     .put("chapter", it.chapter.json())
                     .put("position", it.position)
                     .put("placeholderId", it.placeholderId)
+                    .apply { if (it.trashedAt > 0L) put("trashedAt", it.trashedAt) }
             },
         )
         .put("current", current)
@@ -142,7 +143,12 @@ fun parseBook(o: JSONObject, fresh: Boolean = false): Book {
     val archived = removedRows.map { chapter(it.getJSONObject("chapter")) }
     val removed = removedRows.mapIndexed { i, row ->
         val placeholder = if (row.isNull("placeholderId")) null else row.getString("placeholderId")
-        RemovedChapter(archived[i], row.optInt("position"), if (fresh) remap[placeholder] else placeholder)
+        RemovedChapter(
+            archived[i],
+            row.optInt("position"),
+            if (fresh) remap[placeholder] else placeholder,
+            row.optLong("trashedAt").coerceAtLeast(0L),
+        )
     }
     // 导入作品不能凭编号引用本机的通用提示词
     val cards = o.optJSONArray("cards")?.readCards().orEmpty().filterNot { it.kind == CardKind.Prompt }

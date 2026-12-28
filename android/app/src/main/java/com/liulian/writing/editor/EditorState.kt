@@ -67,25 +67,7 @@ internal class EditorSession(var book: Book, var publish: (Book) -> Unit) {
 
     fun restore(id: String) = emit(book.restoreChapter(id))
 
-    fun purge(id: String) {
-        if (book.removed.none { it.chapter.id == id }) return
-        val data = book.story
-        val cleaned =
-            data.copy(
-                cast = data.cast.filterNot { it.chapterId == id },
-                knowledge = data.knowledge.filterNot { it.chapterId == id },
-                threads =
-                    data.threads
-                        .filterNot { it.chapterId == id }
-                        .map { note ->
-                            note.copy(
-                                dueId = note.dueId?.takeUnless { it == id },
-                                resolvedId = note.resolvedId?.takeUnless { it == id },
-                            )
-                        },
-            )
-        emit(book.copy(removed = book.removed.filterNot { it.chapter.id == id }, story = cleaned))
-    }
+    fun purge(id: String) = emit(book.purgeChapters(book.removed, id))
 }
 
 internal fun String.editorCount(): Int {
