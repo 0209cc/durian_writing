@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun ProofreadPanel(book: Book, value: TextFieldValue, revise: (TextFieldValue) -> Unit, close: () -> Unit) {
-    val vm = androidx.lifecycle.viewmodel.compose.viewModel<Notebook>()
+    val vm = LocalNotebook.current ?: androidx.lifecycle.viewmodel.compose.viewModel<Notebook>()
     val route = remember { vm.route }
     val draft = remember { book }
     val initial = remember { value }

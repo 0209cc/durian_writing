@@ -1,6 +1,7 @@
 package com.liulian.writing
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.util.AtomicFile
 import androidx.compose.runtime.*
@@ -17,6 +18,23 @@ private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedPara
 class Notebook(private val app: Application) : AndroidViewModel(app) {
     internal val workspace = WritingWorkspace(app)
     internal val paper = PaperStore(app, viewModelScope)
+    internal val atmosphere = AtmosphereStore(app, viewModelScope)
+    internal val writingInput = WritingInputStore(app)
+    internal var showAgent by mutableStateOf(false)
+    private val transfer = Intent(app, AgentTransferService::class.java)
+
+    private fun beginTransfer() {
+        if (app !is WritingApplication) return
+        try {
+            app.startForegroundService(transfer)
+        } catch (_: RuntimeException) {
+            notify("系统限制后台运行，请保持应用在前台")
+        }
+    }
+
+    private fun endTransfer() {
+        if (app is WritingApplication) runCatching { app.stopService(transfer) }
+    }
     internal val harness = Harness(app, viewModelScope)
     private val vault = Vault(app)
     private val file = AtomicFile(File(app.filesDir, "library.json"))
@@ -77,6 +95,14 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
     internal var chatOrigin: Page? = null
     var steps by mutableStateOf(emptyList<String>())
         private set
+    internal var details by mutableStateOf(emptyList<AgentDetail>())
+        private set
+    internal var resuming by mutableStateOf(false)
+        private set
+    private var checkpoint: ((Library) -> Library)? = null
+    private fun queueSave(value: Library) {
+        queue.trySend(SaveRequest(checkpoint?.invoke(value) ?: value))
+    }
 
     var error by mutableStateOf("")
         private set
@@ -154,12 +180,12 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         library = value
         pending?.cancel()
         if (now) {
-            queue.trySend(SaveRequest(value))
+            queueSave(value)
             writingLog.flush(app)
         } else
             pending = viewModelScope.launch {
                 delay(450)
-                queue.trySend(SaveRequest(value))
+                queueSave(value)
                 writingLog.flush(app)
             }
     }
@@ -194,7 +220,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         client?.stop()
         if (ready) {
-            if (!restoring) queue.trySend(SaveRequest(library))
+            if (!restoring) queueSave(library)
             writingLog.flush(app)
         }
         queue.close()
@@ -318,6 +344,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         busy = true
         partial = ""
         store(true)
+        beginTransfer()
         run = viewModelScope.launch {
             try {
                 val answer =
@@ -376,6 +403,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                 talkingTo = null
                 partial = ""
                 busy = false
+                endTransfer()
             }
         }
         return true
@@ -385,7 +413,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         if (busy) return
         if (harness.progress.isNotEmpty()) return notify("请等待环境安装完成")
         val snapshot = book
-        if (snapshot.chat.files != approvedFiles) return notify("请重新确认本轮附件")
+        if (snapshot.chat.files != approvedFiles) return notify("本轮附件已变化，请重新发送")
         val bound = boundCards
         if (bound.size != snapshot.chat.cardIds.size) return notify("卡片不可用，请重新选择")
         if (bound.sumOf { it.body.length.toLong() } > 32000) return notify("卡片总长超过 32000 字，请减少本轮卡片")
@@ -395,7 +423,28 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         if (snapshot.chat.isStudioChat && (approvedFiles.isNotEmpty() || bound.isNotEmpty()))
             return notify("工坊对话不支持额外附件或卡片")
         if (!route.accepts(approvedFiles)) return notify("请切换图文模型或移除视觉附件")
-        launchTurn(snapshot, snapshot.submitted(bound), prompt)
+        if (prompt == "继续" && !snapshot.chat.hasExtraInputs() && snapshot.chat.messages.lastOrNull()?.incomplete == true) {
+            continueReply(clearDraft = true)
+        } else launchTurn(snapshot, snapshot.submitted(bound), prompt)
+    }
+
+    private fun Chat.hasExtraInputs() = files.isNotEmpty() || cardIds.isNotEmpty()
+
+    internal fun continueReply(clearDraft: Boolean = false) {
+        if (!ready || busy || importing || harness.progress.isNotEmpty()) return
+        val origin = book
+        val previous = origin.interruptedReply() ?: return notify("请回到原章节并恢复原先关联的章节后继续")
+        if (route.model.isBlank() || route.key.isBlank()) return notify("请先配置写作模型")
+        val lastUser = origin.chat.messages[origin.chat.messages.lastIndex - 1]
+        if (previous.text.isBlank() && previous.details.none { it.change } && (lastUser.files.isNotEmpty() || lastUser.cardIds.isNotEmpty())) {
+            if (clearDraft) draft("")
+            if (!book.chat.hasDraft) retry(lastUser)
+            return notify("没有可衔接的输出，请核对原附件或卡片后发送")
+        }
+        // 不把输入框里的新素材、原件、旧工具参数或私有思考悄悄带到续传请求。
+        val target = origin.chat.copy(messages = origin.chat.messages.dropLast(1), draft = if (clearDraft) "" else origin.chat.draft)
+        val input = origin.withChat(target.copy(draft = "", files = emptyList(), cardIds = emptyList()))
+        launchTurn(input, origin.withChat(target), "继续", resume = previous)
     }
 
     internal fun review(task: ReviewTask) {
@@ -418,7 +467,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         )
     }
 
-    private fun launchTurn(snapshot: Book, submitted: Book, prompt: String, review: ReviewTask? = null) {
+    private fun launchTurn(snapshot: Book, submitted: Book, prompt: String, review: ReviewTask? = null, resume: Message? = null) {
         val model = route
         val options = workspace.options(snapshot.id)
         val prefs = if (options.instructions.isBlank()) library.style else
@@ -426,12 +475,38 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         val http = ModelClient(model)
         client = http
         busy = true
-        partial = ""
-        steps = emptyList()
+        val prefix = resume?.text.orEmpty()
+        var activeChapter = snapshot.chapter.id
+        resuming = resume != null
+        partial = prefix
+        steps = resume?.steps.orEmpty()
+        details = resume?.details.orEmpty()
         error = ""
-        edit(submitted.withChat(submitted.chat.copy(tasks = emptyList())))
+        var contextIds = if (review == null) (snapshot.chat.chapterIds + resume?.contextIds.orEmpty()).distinct() else emptyList()
+        // 仅在磁盘快照中追加中断占位；活跃会话继续显示同一条流式消息。
+        checkpoint = { value ->
+            val b = value.book
+            if (!b.sameChat(snapshot)) value else {
+                val pending = Message(false, partial, steps, true, activeChapter, contextIds = contextIds,
+                    details = details, interruption = "任务中断")
+                value.select(b.withChat(b.chat.copy(messages = b.chat.messages + pending)))
+            }
+        }
+        edit(if (resume == null) submitted.withChat(submitted.chat.copy(tasks = emptyList())) else submitted)
+        save(now = true)
+        beginTransfer()
         run = viewModelScope.launch {
             val owner = coroutineContext.job
+            val ticker = launch {
+                var saved = partial
+                while (isActive) {
+                    delay(5000)
+                    if (partial != saved && book.sameChat(snapshot)) {
+                        saved = partial
+                        queueSave(library)
+                    }
+                }
+            }
             fun update(block: () -> Unit) {
                 viewModelScope.launch { if (owner.isActive && busy && book.sameChat(snapshot)) block() }
             }
@@ -458,7 +533,6 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                 }
             var usage = snapshot.chat.usage
             var windowError = ""
-            var contextIds = if (review == null) snapshot.chat.chapterIds else emptyList()
             var answer = ""
             val outputs = mutableListOf<ChatFile>()
             try {
@@ -468,8 +542,24 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                             steps = steps + stepTitle(step)
                         }
                         suspend fun complete(request: String, stream: Boolean): String {
-                            if (stream) update { partial = "" }
-                            val response = http.request(request) { text -> if (stream) update { partial = text } }
+                            var thought = -1
+                            fun think(note: String) {
+                                if (note.isBlank()) return
+                                if (thought < 0) {
+                                    thought = details.size
+                                    details = details + AgentDetail(steps.size, "思考", note)
+                                } else details = details.toMutableList().apply { set(thought, get(thought).copy(details = note)) }
+                            }
+                            if (stream) update { partial = prefix }
+                            val response = http.request(request, { note -> if (stream) update { think(note) } }) { text ->
+                                if (stream) {
+                                    val (visible, note) = splitReply(text)
+                                    update {
+                                        think(note)
+                                        partial = joinReply(prefix, visible)
+                                    }
+                                }
+                            }
                             usage = usage.record(JSONObject(response))
                             if (stream) {
                                 val message =
@@ -480,8 +570,9 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                 if (message?.optJSONArray("tool_calls")?.length() ?: 0 > 0) {
                                     (message?.opt("content") as? String)
                                         ?.takeIf { it.isNotBlank() }
+                                        ?.let { splitReply(it).first.trim() }?.takeIf { it.isNotEmpty() }
                                         ?.let { progress(it.extractEnds(1200)) }
-                                    update { partial = "" }
+                                    update { partial = prefix }
                                 }
                             }
                             return response
@@ -492,7 +583,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                 harness,
                                 snapshot.chat,
                                 model,
-                                prompt,
+                                resume?.resumeInstruction(model.contextLimit) ?: prompt,
                                 ::progress,
                                 { outputs.add(it) },
                                 ::tasks,
@@ -506,10 +597,11 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                 ::record,
                                 { next, receipt ->
                                     check(ready && owner.isActive && busy && book.sameChat(snapshot))
+                                    details = details + AgentDetail(steps.size, "修改", bookChanges(book, next, receipt), true)
+                                    activeChapter = next.chapter.id
                                     commitGenerated(next, model)
                                     save(now = true)
                                     shelfReceipt = receipt
-                                    progress(receipt)
                                 },
                                 options.access,
                             ) { child ->
@@ -550,6 +642,12 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                             desk,
                                             options,
                                             workspace.tools(snapshot),
+                                            PreferenceTools({ library }, { next, receipt ->
+                                                check(ready && owner.isActive && busy && book.sameChat(snapshot))
+                                                details = details + AgentDetail(steps.size, "修改", receipt, true)
+                                                shelfReceipt = receipt
+                                                save(next, now = true)
+                                            }, options.access, paper, atmosphere, writingInput),
                                         )
                                     )
                             }
@@ -560,6 +658,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                         }
                         val (input, archive) =
                             withContext(Dispatchers.IO) {
+                                if (resume != null) return@withContext tools.attach(manuscript.resumeInput(model, prefs, resume)) to ""
                                 val plan = manuscript.readingPlan(prompt, model.contextLimit)
                                 val digest = plan.digest(model.model, ::progress) { complete(it, false) }
                                 val memory = manuscript.memoryForTurn(prompt)
@@ -572,9 +671,8 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                     ) { batch ->
                                         batch.digest(model.model, { progress("全书记忆 · $it") }) { complete(it, false) }
                                     }
-                                tools.attach(
-                                    manuscript.agentInput(model, prefs, prompt, digest, plan.promptOverflow, prepared)
-                                ) to prepared.orEmpty()
+                                val base = manuscript.agentInput(model, prefs, prompt, digest, plan.promptOverflow, prepared)
+                                tools.attach(base) to prepared.orEmpty()
                             }
                         var compressed = false
                         harness.turn(
@@ -612,6 +710,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                     http.failure ?: if (review != null) "审稿中断，未生成完整报告" else "DSH 未能完成本轮，请确认模型支持工具调用"
                 }
             } finally {
+                ticker.cancel()
                 http.stop()
                 if (error.isEmpty() && outputs.isNotEmpty()) {
                     val receipt = withContext(NonCancellable + Dispatchers.IO) {
@@ -620,9 +719,11 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                     steps = steps + receipt
                     notify(receipt)
                 }
-                val result =
-                    if (shelfReceipt.isNotEmpty() && error.isNotEmpty()) "$shelfReceipt\n$error"
-                    else answer.ifBlank { partial }
+                val (visible, note) = splitReply(answer)
+                if (note.isNotBlank() && details.lastOrNull()?.details != note)
+                    details = details + AgentDetail(steps.size, "思考", note)
+                val result = if (visible.isNotBlank()) joinReply(prefix, visible) else partial
+                checkpoint = null
                 val origin = library.books.firstOrNull { it.id == snapshot.id }
                 val chat = origin?.chats?.firstOrNull { it.id == snapshot.chat.id }
                 if (chat != null) {
@@ -633,12 +734,14 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                 chat.messages +
                                     Message(
                                         false,
-                                        result.ifBlank { error },
+                                        result.ifBlank { if (details.none { it.change }) shelfReceipt else "" },
                                         steps,
                                         error.isNotEmpty(),
-                                        snapshot.chapter.id,
+                                        activeChapter,
                                         files = if (error.isEmpty()) outputs.toList() else emptyList(),
                                         contextIds = contextIds,
+                                        details = details,
+                                        interruption = error,
                                     ),
                             agents = chat.agents.map { if (it.running) it.failed("任务已停止") else it },
                         )
@@ -654,6 +757,9 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                     )
                 }
                 busy = false
+                endTransfer()
+                resuming = false
+                details = emptyList()
                 client = null
                 partial = ""
                 steps = emptyList()

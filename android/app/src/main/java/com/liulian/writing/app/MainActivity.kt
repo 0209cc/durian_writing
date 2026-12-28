@@ -8,7 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.*
-import androidx.activity.viewModels
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -31,11 +30,20 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
-    // 笔记本要使用当前应用的存储位置以免沿用缓存里的旧位置
-    private val vm by viewModels<Notebook> { androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application) }
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == AgentTransferService.SHOW_CHAT) vm.showAgent = true
+    }
+
+    private val vm by lazy {
+        (application as? WritingApplication)?.notebook ?: androidx.lifecycle.ViewModelProvider(
+            this, androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application),
+        )[Notebook::class.java]
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.action == AgentTransferService.SHOW_CHAT) vm.showAgent = true
         scheduleRadar(applicationContext)
         scheduleDailyBackup(applicationContext)
         setContent {
@@ -45,7 +53,7 @@ class MainActivity : ComponentActivity() {
                 val style = if (night) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0x55172820)
                 enableEdgeToEdge(style, style)
             }
-            WritingAtmosphere {
+            WritingAtmosphere(vm.atmosphere) {
                 PaperInk(theme) { PaperInteractions(vm.workspace.haptics) { Workspace(vm) } }
             }
         }
@@ -144,6 +152,12 @@ private fun Workspace(vm: Notebook) {
         sheet = ""
         stack = if (stack.size > 1) stack.dropLast(1) else listOf(Page.Books)
     }
+    LaunchedEffect(vm.showAgent) {
+        if (vm.showAgent) {
+            open(Page.Chat)
+            vm.showAgent = false
+        }
+    }
     val ask: (String) -> Unit = { prompt ->
         vm.ask(prompt)
         open(Page.Chat)
@@ -207,7 +221,7 @@ private fun Workspace(vm: Notebook) {
                                     download.launch(file.name)
                                 }
                             Page.Editor ->
-                                CompositionLocalProvider(LocalPaper provides vm.paper) {
+                                CompositionLocalProvider(LocalPaper provides vm.paper, LocalNotebook provides vm) {
                                     Editor(
                                         vm.book,
                                         vm.library.font,
@@ -218,6 +232,7 @@ private fun Workspace(vm: Notebook) {
                                         export,
                                         vm.writingLog,
                                         vm.library.daily,
+                                        sharedInput = vm.writingInput,
                                     ) {
                                         drawer(Sidebar.Chapters)
                                     }

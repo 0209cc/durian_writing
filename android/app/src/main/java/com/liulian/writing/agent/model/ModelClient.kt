@@ -69,7 +69,9 @@ class ModelClient internal constructor(private val route: Route, transport: OkHt
 
     @Volatile private var usageRejected = false
 
-    suspend fun request(json: String, progress: (String) -> Unit): String =
+    suspend fun request(json: String, progress: (String) -> Unit): String = request(json, {}, progress)
+
+    internal suspend fun request(json: String, reasoning: (String) -> Unit, progress: (String) -> Unit): String =
         withContext(Dispatchers.IO) {
             // 审稿等入口可能从主线程进来，长文和图片的 JSON 转换也放到后台做。
             val request = route.body(json)
@@ -79,7 +81,7 @@ class ModelClient internal constructor(private val route: Route, transport: OkHt
             suspend fun send(canFallback: Boolean): String? {
                 val body = request.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
                 val call = http.newCall(Request.Builder().url(url).headers(headers).post(body).build())
-                return awaitReply(call, json, progress, canFallback)
+                return awaitReply(call, json, progress, reasoning, canFallback)
             }
             send(askUsage) ?: run {
                 // 只撤回本次自动添加的参数。成功但无用量、网络失败或中途断流都不重发。
@@ -94,6 +96,7 @@ class ModelClient internal constructor(private val route: Route, transport: OkHt
         call: Call,
         json: String,
         progress: (String) -> Unit,
+        reasoning: (String) -> Unit,
         canFallback: Boolean,
     ): String? = suspendCancellableCoroutine { future ->
         future.invokeOnCancellation { call.cancel() }
@@ -130,8 +133,17 @@ class ModelClient internal constructor(private val route: Route, transport: OkHt
                             )
                         try {
                             val stream = it.body ?: error("响应为空")
-                            if (stream.contentType()?.subtype == "json") return future.resume(stream.string())
-                            val parts = CompletionStream()
+                            if (stream.contentType()?.subtype == "json") {
+                                val raw = stream.string()
+                                val choice = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)
+                                val message = choice?.optJSONObject("message")
+                                ((message?.opt("reasoning_content") as? String) ?: (message?.opt("reasoning") as? String))
+                                    ?.let { reasoning(it.extractEnds(16000)) }
+                                (message?.opt("content") as? String)?.let(progress)
+                                check(choice?.optString("finish_reason") !in setOf("length", "content_filter"))
+                                return future.resume(raw)
+                            }
+                            val parts = CompletionStream().apply { onReasoning = reasoning }
                             val reader = stream.source()
                             var done = false
                             try {

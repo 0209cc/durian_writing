@@ -247,7 +247,7 @@ private fun ChatContent(
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (chat.messages.isEmpty()) {
-                Welcome(open, show, vm.route.key.isBlank(), vm.library.prompts) { if (current()) vm.bindCard(it) }
+                Welcome(open, show, vm.route.key.isBlank(), vm.library.prompts, vm.workspace.options(book.id).access) { if (current()) vm.bindCard(it) }
             } else {
                 val list = rememberLazyListState()
                 var follow by remember { mutableStateOf(true) }
@@ -259,9 +259,10 @@ private fun ChatContent(
                     chat.messages.size,
                     if (parentBusy) vm.partial.length else 0,
                     vm.steps.size,
+                    vm.details.size,
                     parentBusy,
                 ) {
-                    if (follow || parentBusy && vm.partial.isEmpty()) {
+                    if (follow) {
                         list.scrollToItem(chat.messages.size + if (parentBusy) 1 else 0)
                         follow = true
                     }
@@ -292,13 +293,15 @@ private fun ChatContent(
                             allowApply = !chat.isStudioChat,
                             request = chat.messages.getOrNull(i - 1)?.takeIf { it.user },
                             append = if (book.chapter.finalized || vm.busy) null else { body -> appending = body },
+                            resume = if (i == chat.messages.lastIndex && m.incomplete && !vm.busy && !m.user && !m.localOnly)
+                                { { if (current()) vm.continueReply() } } else null,
                         )
                         if (chat.isStudioChat) StudioMessageResult(vm, book, m, open)
                     }
                     if (parentBusy)
                         item {
                             MessageBlock(
-                                Message(false, vm.partial, vm.steps),
+                                Message(false, vm.partial, vm.steps, details = vm.details),
                                 true,
                                 {},
                                 {},
@@ -312,14 +315,7 @@ private fun ChatContent(
                 }
             }
         }
-        if (chat.messages.lastOrNull()?.incomplete == true && !vm.busy && vm.error.isNotEmpty()) {
-            Text(
-                vm.error,
-                color = c.error,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(bottom = 6.dp),
-            )
-        }
+        if (parentBusy && vm.resuming) Secondary("正在从断点继续…")
         if (!chat.isStudioChat && chat.chapterIds.isNotEmpty())
             LinkedChapterBar(vm) {
                 focus.clearFocus()
@@ -440,6 +436,7 @@ private fun Welcome(
     show: (String) -> Unit,
     missing: Boolean,
     cards: List<WritingCard>,
+    access: DraftAccess,
     select: (WritingCard) -> Unit,
 ) {
     val prompts =
@@ -469,7 +466,7 @@ private fun Welcome(
             )
             TextButton(onClick = { show("context") }) {
                 Icon(InkIcon.ShieldCheck, null, Modifier.size(15.dp))
-                Text("  DSH · 只读书稿，确认后写入  ", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+                Text("  DSH · ${access.label}  ", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
                 Icon(InkIcon.ChevronRight, null, Modifier.size(15.dp))
             }
             Spacer(Modifier.height(10.dp))
@@ -525,17 +522,24 @@ private fun MessageBlock(
     allowApply: Boolean,
     request: Message?,
     append: ((String) -> Unit)? = null,
+    resume: (() -> Unit)? = null,
 ) {
     val canWrite = !message.user && allowApply && !message.localOnly
     val sections =
-        remember(message.text, request, canWrite) {
-            if (canWrite) manuscriptSections(message.text, request) else listOf(ReplySection(message.text))
+        remember(message.text, request, canWrite, pending) {
+            if (canWrite) manuscriptSections(message.text, request, streaming = pending) else listOf(ReplySection(message.text))
         }
     val reply = remember(sections) { sections.joinToString("\n\n") { it.plain } }
     val c = MaterialTheme.colorScheme
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.user) Alignment.End else Alignment.Start) {
-        message.steps.forEach { step -> ToolStep(step) }
+        val groups = remember(message.details) { message.details.withIndex().groupBy { it.value.position } }
+        for (i in 0..message.steps.size) {
+            groups[i]?.forEach { (index, d) ->
+                key(index) { AgentDisclosure(d.label, d.details, d.change) }
+            }
+            if (i < message.steps.size) ToolStep(message.steps[i])
+        }
         if (pending && message.text.isBlank()) InkProgress(Modifier.width(80.dp).padding(top = 10.dp))
         if (message.user && message.contextIds.isNotEmpty()) {
             Text(
@@ -589,6 +593,8 @@ private fun MessageBlock(
                     IconButton({ download(file) }) { Icon(InkIcon.Download, "保存 ${file.name}", tint = c.primary) }
             }
         }
+        if (!message.user && !pending && message.incomplete && message.interruption.isNotBlank())
+            Text(message.interruption, color = c.error, style = MaterialTheme.typography.bodySmall)
         if (!message.user && !pending)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { context.copyPlainText(reply, "已复制回复") }, enabled = reply.isNotEmpty()) {
@@ -606,6 +612,12 @@ private fun MessageBlock(
                         Icon(InkIcon.FilePlus2, null, Modifier.size(19.dp))
                         Text(" 写入作品")
                     }
+                else if (resume != null) Button(
+                    onClick = resume,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 18.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.error, contentColor = c.onError),
+                ) { Text("继续") }
                 else if (message.incomplete) Text("未完成", color = c.error, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.weight(1f))
                 if (sections.none { it.manuscript })

@@ -31,6 +31,8 @@ data class Illustration(
 
 data class RemovedChapter(val chapter: Chapter, val position: Int, val placeholderId: String? = null)
 
+data class AgentDetail(val position: Int, val label: String, val details: String, val change: Boolean = false)
+
 data class Message(
     val user: Boolean,
     val text: String,
@@ -42,6 +44,8 @@ data class Message(
     val files: List<ChatFile> = emptyList(),
     val contextIds: List<String> = emptyList(),
     val localOnly: Boolean = false,
+    val details: List<AgentDetail> = emptyList(),
+    val interruption: String = "",
 )
 
 data class Chat(

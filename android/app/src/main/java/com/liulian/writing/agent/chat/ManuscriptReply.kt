@@ -1,5 +1,6 @@
 package com.liulian.writing
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
@@ -27,18 +28,27 @@ private val note = Regex("(?:写作说明|创作说明|改动说明|说明|本�
 private val listOrTable = Regex("(?:[-+*] |[0-9]{1,3}[.、)] |[|>]|```|~~~).*")
 private val labels = setOf("正文", "小说正文", "【正文】", "正文如下", "以下是正文")
 private val assistantLead = Regex("^(?:好的|当然|可以[，。]|以下是|这是[我为]|抱歉|很抱歉|对不起|我(?:可以|无法|不能|需要|建议|已经|已为)|请(?:先|提供|告诉|补充|确认|给我)|你(?:可以|需要|希望|想要)|建议|作为|由于|如果|目前|本章主要|这里是|已(?:完成|生成|写入))")
-private fun String.label() = trim().trimStart('#').trim().trim('*').trimEnd('：', ':').trim()
+private fun String.label() = trim().trimStart('#').trim().trimEnd('：', ':').trim('*').trimEnd('：', ':').trim()
 
-private fun draft(lines: List<String>, complete: Boolean): ReplySection? {
+// 除章回名外，明确标为稿件时也接受单独的 Markdown 篇名（如「## 渡口」）。
+private fun String.draftTitle(marked: Boolean): String? {
+    val name = label()
+    if (chapterLine.matches(name)) return name
+    val line = trim()
+    val heading = line.startsWith('#') || (line.startsWith("**") && line.endsWith("**"))
+    return name.takeIf { marked && heading && it.length in 1..64 && it.none { c -> c in "。！？；" } }
+}
+
+private fun draft(lines: List<String>, complete: Boolean, marked: Boolean = true): ReplySection? {
     val first = lines.indexOfFirst { it.isNotBlank() }
     if (first < 0) return null
-    val title = lines[first].label().takeIf { chapterLine.matches(it) }.orEmpty()
+    val title = lines[first].draftTitle(marked).orEmpty()
     val body = lines.drop(if (title.isEmpty()) first else first + 1).joinToString("\n").trim('\n')
     return ReplySection(body, title, complete)
 }
 
 // 分段标记只用来排版不能带进稿件
-internal fun manuscriptSections(source: String, request: Message? = null): List<ReplySection> {
+internal fun manuscriptSections(source: String, request: Message? = null, streaming: Boolean = false): List<ReplySection> {
     val lines = source.lines()
     val sections = mutableListOf<ReplySection>()
     fun comment(from: Int, to: Int) {
@@ -53,12 +63,20 @@ internal fun manuscriptSections(source: String, request: Message? = null): List<
         val line = raw.trim()
         if (line.startsWith("```") || line.startsWith("~~~")) fence = !fence
         if (fence) continue
-        if (line == startDraft) {
+        val marker = if ('【' in line) line.label() else line
+        if (streaming && index == lines.lastIndex && marker.isNotEmpty() &&
+            ((marker != startDraft && startDraft.startsWith(marker)) ||
+                (inDraft && marker != endDraft && endDraft.startsWith(marker)))) {
+            // 标记常横跨两个输出片段，不要临时把半个标记排进稿件或字数。
+            if (inDraft) draft(lines.subList(from, index), false)?.let(sections::add) else comment(from, index)
+            return sections
+        }
+        if (marker == startDraft) {
             if (inDraft) draft(lines.subList(from, index), false)?.let(sections::add) else comment(from, index)
             marked = true
             inDraft = true
             from = index + 1
-        } else if (inDraft && line == endDraft) {
+        } else if (inDraft && marker == endDraft) {
             draft(lines.subList(from, index), true)?.let(sections::add)
             inDraft = false
             from = index + 1
@@ -79,12 +97,12 @@ internal fun manuscriptSections(source: String, request: Message? = null): List<
     val label = lines.indexOfFirst { it.label() in labels }
     val chapter = lines.indexOfFirst { chapterLine.matches(it.label()) && !notDraft.containsMatchIn(it) }
     val begin = when {
-        label >= 0 -> label + 1
+        label >= 0 -> (label + 1 until lines.size).firstOrNull { lines[it].isNotBlank() } ?: return ordinary
         chapter >= 0 && (chapter == first || writing) -> chapter
         writing -> first
         else -> return ordinary
     }
-    val title = lines.getOrNull(begin)?.label()?.let(chapterLine::matches) == true
+    val title = lines[begin].draftTitle(marked = label >= 0) != null
     var end = begin + if (title) 1 else 0
     while (end < lines.size) {
         val line = lines[end].trim()
@@ -92,10 +110,10 @@ internal fun manuscriptSections(source: String, request: Message? = null): List<
         if (listOrTable.matches(line) || chapterLine.matches(line.label())) return ordinary
         end++
     }
-    val body = draft(lines.subList(begin, end), true) ?: return ordinary
+    val body = draft(lines.subList(begin, end), complete = !streaming, marked = label >= 0) ?: return ordinary
     val opening = body.text.trimStart().substringBefore('\n')
     if (assistantLead.containsMatchIn(opening) || opening.endsWith('：') || notDraft.containsMatchIn(body.title.orEmpty())) return ordinary
-    if (label < 0 && body.text.none { it in "。！？…“”「」" }) return ordinary
+    if (label < 0 && !(streaming && title) && body.text.none { it in "。！？…“”「」" }) return ordinary
     comment(0, if (label >= 0) label else begin)
     sections += body
     comment(end, lines.size)
@@ -107,34 +125,36 @@ internal fun ManuscriptReply(section: ReplySection, append: ((String) -> Unit)?)
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val family = LocalWritingFont.current
-    val title = section.title.orEmpty().ifBlank { "小说正文" }
+    val title = section.title.orEmpty()
     val display = remember(section.text) {
         section.text.lineSequence().filter { it.isNotBlank() }.joinToString("\n") { it.trim() }.indentedText().text
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+    val count = remember(section.text) { section.text.editorCount() }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
         SelectionContainer {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
+            Column(
+                Modifier.fillMaxWidth().border(.75.dp, colors.outline.copy(alpha = .65f), NoteShape).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (title.isNotBlank()) Text(
                     title,
-                    Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { heading() },
+                    Modifier.fillMaxWidth().semantics { heading() },
                     textAlign = TextAlign.Center,
-                    style = type.titleLarge,
+                    style = type.titleMedium,
                     fontFamily = family,
                     fontWeight = FontWeight.SemiBold,
                 )
-                InkRule()
                 if (section.text.isNotBlank()) Text(
                     display,
-                    Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                    style = type.bodyLarge.copy(fontSize = 18.sp, lineHeight = 33.sp, fontFamily = family),
+                    Modifier.fillMaxWidth(),
+                    style = type.bodyLarge.copy(fontSize = 15.sp, lineHeight = 26.sp, fontFamily = family),
                     color = colors.onSurface,
                 )
             }
         }
-        FormRule()
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "正文 ${section.text.editorCount()} 字",
+                "正文 $count 字",
                 Modifier.weight(1f),
                 style = type.bodySmall,
                 color = colors.onSurfaceVariant,

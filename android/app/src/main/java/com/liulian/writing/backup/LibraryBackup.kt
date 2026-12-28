@@ -30,7 +30,9 @@ internal object LibraryBackup {
 
     private fun Library.portable() = copy(books = books.map { book ->
         book.copy(chats = book.chats.map { chat ->
-            chat.copy(files = chat.files.portable(), messages = chat.messages.map { it.copy(files = it.files.portable()) })
+            chat.copy(files = chat.files.portable(), messages = chat.messages.map {
+                it.copy(files = it.files.portable(), details = emptyList())
+            })
         })
     })
 

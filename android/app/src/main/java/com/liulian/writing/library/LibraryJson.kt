@@ -80,6 +80,14 @@ fun Book.json(local: Boolean = false) =
                                 .put("text", m.text)
                                 .put("steps", JSONArray(m.steps))
                                 .put("incomplete", m.incomplete)
+                                .apply {
+                                    if (m.interruption.isNotEmpty()) put("interruption", m.interruption)
+                                    // 推理与改前原文只在本机保存，不随作品分享。
+                                    if (local && m.details.isNotEmpty()) put("details", m.details.jsonRows { d ->
+                                        JSONObject().put("position", d.position).put("label", d.label)
+                                            .put("details", d.details).put("change", d.change)
+                                    })
+                                }
                                 .put("chapterId", m.chapterId)
                                 .put("contextIds", JSONArray(m.contextIds))
                                 .apply { if (m.localOnly) put("localOnly", true) }
@@ -162,6 +170,10 @@ fun parseBook(o: JSONObject, fresh: Boolean = false): Book {
                             m.chatFiles(trusted = !fresh),
                             m.optJSONArray("contextIds").strings().map { remap[it] ?: "archived" },
                             localOnly = m.optBoolean("localOnly"),
+                            details = if (fresh) emptyList() else m.optJSONArray("details")?.objects().orEmpty().map {
+                                AgentDetail(it.optInt("position"), it.optString("label"), it.optString("details"), it.optBoolean("change"))
+                            },
+                            interruption = m.optString("interruption"),
                         )
                     },
                     c.optString("draft"),

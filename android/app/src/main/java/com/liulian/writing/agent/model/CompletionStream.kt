@@ -4,7 +4,7 @@ import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 按编号拼回分段返回的工具调用并只为模型接下来的处理保留推理内容 */
+/** 工具调用按编号合并。模型公开返回的思考单独刷新，不混入正文。 */
 internal class CompletionStream(private val nanoTime: () -> Long = System::nanoTime) {
     private val text = StringBuilder()
     private val reasoning = StringBuilder()
@@ -13,6 +13,9 @@ internal class CompletionStream(private val nanoTime: () -> Long = System::nanoT
     private var usage: JSONObject? = null
     private var shown = ""
     private var lastUpdate = 0L
+    var onReasoning: (String) -> Unit = {}
+    private var shownReasoning = 0
+    private var lastReasoning = 0L
 
     // 写文件时参数可能是一整章。先把各片接起来，最后一次性转成字符串。
     private class ToolCall {
@@ -53,7 +56,15 @@ internal class CompletionStream(private val nanoTime: () -> Long = System::nanoT
             }
         }
         if (delta == null) return
-        if (!delta.isNull("reasoning_content")) reasoning.append(delta.getString("reasoning_content"))
+        val thought = (delta.opt("reasoning_content") as? String) ?: (delta.opt("reasoning") as? String)
+        if (!thought.isNullOrEmpty()) {
+            reasoning.append(thought)
+            val now = nanoTime()
+            if (shownReasoning == 0 || now - lastReasoning >= 100_000_000L) {
+                lastReasoning = now
+                flushReasoning()
+            }
+        }
         val tools = delta.optJSONArray("tool_calls") ?: return
         for (i in 0 until tools.length()) {
             val chunk = tools.getJSONObject(i)
@@ -61,7 +72,15 @@ internal class CompletionStream(private val nanoTime: () -> Long = System::nanoT
         }
     }
 
+    private fun flushReasoning() {
+        val end = minOf(16000, reasoning.length)
+        if (shownReasoning == end) return
+        shownReasoning = end
+        onReasoning(reasoning.substring(0, end) + if (end == 16000) "…" else "")
+    }
+
     fun flush(progress: (String) -> Unit) {
+        flushReasoning()
         if (text.length == shown.length) return
         shown = text.toString()
         progress(shown)

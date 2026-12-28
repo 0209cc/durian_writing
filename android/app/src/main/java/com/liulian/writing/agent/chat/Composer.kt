@@ -60,7 +60,29 @@ internal data class SendReview(
     val coverage: MemoryCoverage?,
     val later: Boolean,
 ) {
-    val needsConfirmation get() = batches > 0 || snapshot.chat.files.isNotEmpty() || later || (coverage?.missing ?: 0) > 0
+    val needsConfirmation get() = batches > 0 || later || (coverage?.missing ?: 0) > 0
+}
+
+private fun Route.sendTarget() = "发送给 ${runCatching { url().host }.getOrDefault("模型接口")} · $model"
+
+internal fun Route.attachmentNotice(files: List<ChatFile>): String {
+    if (files.isEmpty()) return ""
+    if (key.isBlank() || model.isBlank()) return "请先设置接收附件的模型"
+    if (!accepts(files)) return "当前模型仅接收文本，请切换图文模型或移除视觉附件"
+    val limit = files.framesPerFile()
+    val scopes = files.map { file ->
+        when {
+            file.visual && !file.canSave -> "缺原件，仅文件信息"
+            file.kind == "image" -> "缩放图片（动图仅首帧）"
+            file.kind == "video" -> "视频最多抽 $limit 帧，不含音频"
+            file.kind == "pdf" -> "PDF 前 $limit 页内的缩略图"
+            file.kind == "document" -> "文档提取片段"
+            file.kind == "excerpt" -> "截断文本"
+            file.kind == "binary" -> "仅文件信息"
+            else -> "文本"
+        }
+    }
+    return "本轮${sendTarget()}\n文件名 · ${scopes.distinct().joinToString("、")} · 原件留在本机"
 }
 
 internal fun Book.sendReview(prompt: String, limit: Int): SendReview {
@@ -116,7 +138,7 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
         field.requestFocus()
     }
     val route = vm.route
-    // 发送目标或对话或附件有变化时需要重新确认
+    // 目标、对话或附件变化后，旧的发送检查不再有效。
     val cards = vm.boundCards
     val scope = rememberCoroutineScope()
     // 提取完成时 book 会变，等待中的协程和确认框不能跟着旧 book 一起被丢弃。
@@ -131,6 +153,10 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
         pending = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 val prompt = chat.requestText(cards)
+                if (prompt == "继续" && chat.files.isEmpty() && chat.cardIds.isEmpty() && chat.messages.lastOrNull()?.incomplete == true) {
+                    if (stillCurrent()) vm.continueReply(clearDraft = true)
+                    return@launch
+                }
                 val whole = !chat.isStudioChat && prompt.authorRequest().usesWholeBook()
                 // 等通读或自动提取落盘后，再核对后文章节、估算批次。期间不能悄悄改用另一份草稿。
                 if (whole) vm.memories.awaitAll(book)
@@ -141,7 +167,7 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
                     return@launch
                 }
                 if (check.needsConfirmation) review = check
-                else vm.send()
+                else vm.send(check.snapshot.chat.files)
             } catch (e: ContextTooLarge) {
                 vm.notify(e.message.orEmpty())
             } finally {
@@ -154,11 +180,10 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
         val batches = check.batches
         InkAlert(
             onDismissRequest = { review = null },
-            title = { Text(if (batches > 0) "确认分批阅读" else if (chat.files.isEmpty()) "确认发送全书记忆" else "确认发送附件") },
+            title = { Text(if (batches > 0) "确认分批阅读" else "确认发送全书记忆") },
             text = {
                 Column(verticalArrangement = PaperSpace.fields) {
-                    val host = runCatching { route.url().host }.getOrDefault("模型接口")
-                    Text("发送给 $host · ${route.model}", color = c.onSurface)
+                    Text(route.sendTarget(), color = c.onSurface)
                     check.coverage?.let { coverage ->
                         Text("全书记忆覆盖 ${coverage.covered} / ${coverage.written} 章（不计空章）")
                         if (coverage.missing > 0)
@@ -234,6 +259,18 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
                         }
                     }
                 }
+                if (chat.files.isNotEmpty()) {
+                    val notice = remember(route, chat.files) { route.attachmentNotice(chat.files) }
+                    key(notice) {
+                        Text(
+                            notice,
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(max = 80.dp)
+                                .verticalScroll(rememberScrollState()).semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (route.accepts(chat.files)) c.onSurfaceVariant else c.error,
+                        )
+                    }
+                }
             }
             BoxWithConstraints(Modifier.padding(3.dp)) {
                 val compact = maxHeight < 220.dp
@@ -278,8 +315,7 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
                                 Text(
                                     when {
                                         vm.importing -> "正在读取文件…"
-                                        chat.files.isNotEmpty() -> "发送前确认可读范围…"
-                                        chat.cardIds.isEmpty() -> "落笔…"
+                                        chat.files.isEmpty() && chat.cardIds.isEmpty() -> "落笔…"
                                         else -> "补充要求（可选）"
                                     },
                                     style = ComposerText,
