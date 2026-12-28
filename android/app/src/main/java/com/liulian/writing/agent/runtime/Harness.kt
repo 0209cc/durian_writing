@@ -14,9 +14,9 @@ import kotlinx.coroutines.*
 import org.json.JSONObject
 
 private const val release = "0.3.0-rc.3"
-private const val archiveHash = "79be87e47b71f10ba5d05a6d67471de0183dc54432703b25c52417bca53d2993"
-private const val build = "$release-n24-5-$archiveHash"
-private val legacyBuilds = setOf("$release-n24-3-$archiveHash", "$release-n24-4-$archiveHash")
+internal const val archiveHash = "d237b1360a4d38836ab41d0b65ac08411bcca26cf0ef3a3094cacb0f7de44b9c"
+internal const val npmHash = "2e01b64d651d6f78b943111c6df4b64794b3129e7f721ae406f52a962fd75c14"
+private const val build = "$release-n24-npm-$archiveHash-$npmHash"
 private const val cli = "node_modules/@deepseek-ai/dsh/lib/bin.js"
 private val profileFiles = listOf("agent.mjs", "bridge.mjs", "openai.mjs", "book.mjs", "cordis.patch.yml", "package.json")
 private val turnDirectory = Regex("turn-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
@@ -32,7 +32,8 @@ internal suspend fun selectRuntime(
     test: suspend (RuntimeMode) -> Unit,
     failed: (RuntimeMode, Exception) -> Unit,
 ): RuntimeMode {
-    val modes = if (node) RuntimeMode.entries else listOf(RuntimeMode.Embedded)
+    // 安装 CLI 失败不能用 QuickJS 覆盖旧环境并报告成功。
+    val modes = if (node) listOf(RuntimeMode.Node, RuntimeMode.Interpreter) else listOf(RuntimeMode.Embedded)
     for (mode in modes) {
         try {
             withTimeout(45000) { test(mode) }
@@ -41,13 +42,18 @@ internal suspend fun selectRuntime(
             currentCoroutineContext().ensureActive()
             if (e is CancellationException && e !is TimeoutCancellationException) throw e
             failed(mode, e)
-            if (mode == RuntimeMode.Embedded) throw e
+            if (mode == modes.last()) throw e
         }
     }
     error("No runtime")
 }
 
 private const val checkText = "小舟靠岸"
+
+// Android 的应用数据目录可带有路径别名。只规范化父路径，仍拒绝目录本身被重定向。
+internal fun File.isDirectDirectoryIn(parent: File): Boolean =
+    parentFile == parent && name !in setOf(".", "..") && isDirectory &&
+        !java.nio.file.Files.isSymbolicLink(toPath()) && canonicalFile == File(parent.canonicalFile, name)
 
 internal fun engineMB(bytes: Long) = java.lang.String.format(java.util.Locale.ROOT, "%.2f MB", bytes / 1_000_000.0)
 
@@ -211,12 +217,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
         if (!installed.exists() && previous.exists()) previous.renameTo(installed)
         available =
             runCatching {
-                    val marker = File(installed, "installed")
                     mode = RuntimeMode.valueOf(File(installed, "mode").readText())
-                    if (marker.isFile && marker.readText() in legacyBuilds) {
-                        if (mode != RuntimeMode.Embedded && supported) copyBridge(installed)
-                        marker.writeText(build)
-                    }
                     // 清理 Android 上次强制终止时未能退出的私有会话。
                     installed.listFiles()?.filter { turnDirectory.matches(it.name) }?.forEach { cleanTurn(it) }
                     (supported || mode == RuntimeMode.Embedded) && intact(installed)
@@ -242,48 +243,96 @@ internal class Harness(private val app: Application, private val scope: Coroutin
         log(if (active) "Harness 已就绪 · 按需运行" else "已切换到 QuickJS")
     }
 
-    private fun unpack() {
-        check(staging.canonicalFile.parentFile == root.canonicalFile && staging.name == "staging")
-        if (staging.exists()) check(staging.deleteRecursively())
+    private suspend fun unpack() {
+        if (staging.exists()) check(staging.isDirectDirectoryIn(root) && staging.deleteRecursively())
         check(staging.mkdirs())
         val prefix = staging.canonicalPath + File.separator
         val buffer = ByteArray(64 * 1024)
-        val digest = MessageDigest.getInstance("SHA-256")
-        DigestInputStream(app.assets.open("harness.zip"), digest).use {
-            while (it.read(buffer) >= 0) scope.ensureActive()
-        }
-        check(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == archiveHash)
         var expanded = 0L
         var reported = 0L
         reportInstall(0L, BuildConfig.HARNESS_BYTES)
-        ZipInputStream(app.assets.open("harness.zip").buffered()).use { zip ->
-            while (true) {
-                scope.ensureActive()
-                val entry = zip.nextEntry ?: break
-                val file = File(staging, entry.name)
-                check(!entry.isDirectory && file.canonicalPath.startsWith(prefix) && !file.exists())
-                file.parentFile!!.mkdirs()
-                file.outputStream().use { output ->
-                    while (true) {
-                        val n = zip.read(buffer)
-                        if (n < 0) break
-                        expanded += n
-                        check(expanded <= 96L * 1024 * 1024)
-                        output.write(buffer, 0, n)
-                        if (expanded - reported >= 250_000) {
-                            reportInstall(expanded, BuildConfig.HARNESS_BYTES)
-                            reported = expanded
+        for ((asset, hash) in listOf("harness.zip" to archiveHash, "npm.zip" to npmHash)) {
+            val digest = MessageDigest.getInstance("SHA-256")
+            DigestInputStream(app.assets.open(asset), digest).use {
+                while (it.read(buffer) >= 0) currentCoroutineContext().ensureActive()
+            }
+            check(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == hash)
+            ZipInputStream(app.assets.open(asset).buffered()).use { zip ->
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val entry = zip.nextEntry ?: break
+                    val file = File(staging, entry.name)
+                    check(!entry.isDirectory && file.canonicalPath.startsWith(prefix) && !file.exists())
+                    file.parentFile!!.mkdirs()
+                    file.outputStream().use { output ->
+                        while (true) {
+                            val n = zip.read(buffer)
+                            if (n < 0) break
+                            expanded += n
+                            check(expanded <= BuildConfig.HARNESS_BYTES)
+                            output.write(buffer, 0, n)
+                            if (expanded - reported >= 250_000) {
+                                reportInstall(expanded, BuildConfig.HARNESS_BYTES)
+                                reported = expanded
+                            }
                         }
                     }
                 }
             }
         }
-        reportInstall(expanded + copyBridge(staging), BuildConfig.HARNESS_BYTES)
+        val tools = File(staging, ".install")
+        val arch = when (android.os.Build.SUPPORTED_64_BIT_ABIS.firstOrNull()) {
+            "x86_64" -> "x64"
+            "arm64-v8a" -> "arm64"
+            else -> error("Unsupported Linux architecture")
+        }
+        for (name in listOf("package.json", "package-lock.json")) File(tools, "$arch/$name").copyTo(File(staging, name))
+        installFraction = null
+        progress = "Linux · npm ci 正在安装官方 DSH"
+        val npm = listOf(".install/npm/bin/npm-cli.js", "ci", "--offline", "--ignore-scripts", "--omit=optional",
+            "--omit=dev", "--no-bin-links", "--no-audit", "--no-fund", "--update-notifier=false", "--cache=.install/cache")
+        withTimeout(300_000) { installCommand(npm) }
+        progress = "校验 DSH CLI 版本"
+        withTimeout(45_000) { installCommand(listOf(cli, "--version"), release) }
+        progress = "清理离线安装材料"
+        check(tools.isDirectDirectoryIn(staging))
+        check(tools.deleteRecursively())
+        check(File(staging, "package-lock.json").delete())
+        progress = "写入 DSH 写作配置"
+        check(expanded + copyBridge(staging) == BuildConfig.HARNESS_BYTES)
+    }
+
+    private suspend fun installCommand(args: List<String>, expected: String? = null) = coroutineScope {
+        val command = listOf("--jitless", "--v8-pool-size=1") + args
+        terminal("$ node ${command.joinToString(" ")}")
+        val builder = nodeProcess(staging, command)
+        builder.environment()["HOME"] = File(staging, ".install").path
+        val process = builder.redirectErrorStream(true).start()
+        val killer = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+            try { awaitCancellation() } finally { process.destroyForcibly() }
+        }
+        try {
+            process.outputStream.close()
+            var verified = expected == null
+            process.inputStream.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    ensureActive()
+                    if (line.trim() == expected) verified = true
+                    if (line.startsWith("npm error")) terminal(cliLogLine(line, stderr = true))
+                }
+            }
+            val exit = process.waitFor()
+            terminal("[exit $exit]")
+            check(exit == 0 && verified)
+            if (expected != null) terminal("DSH CLI · $expected")
+        } finally {
+            withContext(NonCancellable) { killer.cancelAndJoin() }
+        }
     }
 
     private fun cleanTurn(folder: File) {
         if (turnDirectory.matches(folder.name) && (folder.parentFile == installed || folder.parentFile == staging) &&
-            folder.exists() && folder.canonicalFile == folder.absoluteFile && !folder.deleteRecursively()) {
+            folder.isDirectDirectoryIn(folder.parentFile!!) && !folder.deleteRecursively()) {
             log("临时会话清理失败，将在下次启动重试")
         }
     }
@@ -305,11 +354,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                             supported,
                             { candidate ->
                                 if (candidate == RuntimeMode.Embedded) {
-                                    check(
-                                        staging.canonicalFile.parentFile == root.canonicalFile &&
-                                            staging.name == "staging"
-                                    )
-                                    check(staging.deleteRecursively() && staging.mkdirs())
+                                    check(staging.isDirectDirectoryIn(root) && staging.deleteRecursively() && staging.mkdirs())
                                     reportInstall(0L, BuildConfig.EMBEDDED_BYTES)
                                     val bytes = app.assets.open("agent.js").use { src ->
                                         File(staging, "agent.js").outputStream().use { src.copyTo(it) }
@@ -328,8 +373,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                     File(staging, "mode").writeText(chosen.name)
                     File(staging, "installed").writeText(build)
                     check(intact(staging, chosen))
-                    check(previous.canonicalFile.parentFile == root.canonicalFile && previous.name == "previous")
-                    if (previous.exists()) check(previous.deleteRecursively())
+                    if (previous.exists()) check(previous.isDirectDirectoryIn(root) && previous.deleteRecursively())
                     if (installed.exists()) check(installed.renameTo(previous))
                     if (!staging.renameTo(installed)) {
                         previous.renameTo(installed)
@@ -346,10 +390,21 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                 problem = "启动超时，可重试或使用轻量模式。"
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                problem = if (progress.startsWith("自检")) "运行时未通过自检，请查看日志。" else "安装失败，请检查可用空间后重试。"
+            } catch (e: Exception) {
+                log("$progress · ${e.javaClass.simpleName}")
+                problem = when {
+                    progress.startsWith("自检") -> "运行时未通过自检，请查看日志。"
+                    progress.startsWith("Linux") -> "npm 离线安装失败，请检查空间或查看日志。"
+                    progress.startsWith("校验") -> "官方 DSH 版本核验失败，未切换环境。"
+                    progress.startsWith("清理") -> "未能清理临时安装文件，请重试。"
+                    progress.startsWith("写入") -> "写作配置写入失败，请检查存储空间。"
+                    else -> "安装失败，请检查可用空间后重试。"
+                }
             } finally {
                 if (problem.isNotEmpty()) log(problem)
+                withContext(NonCancellable + Dispatchers.IO) {
+                    if (staging.isDirectDirectoryIn(root) && !staging.deleteRecursively()) log("临时安装目录将在重试时清理")
+                }
                 installFraction = null
                 progress = ""
             }
@@ -438,6 +493,22 @@ internal class Harness(private val app: Application, private val scope: Coroutin
             )
         }
 
+    private fun nodeProcess(dir: File, args: List<String>): ProcessBuilder {
+        val path = native.parent
+        val libs = listOf("c", "m", "dl", "pthread", "rt", "resolv", "gcc", "stdcpp").joinToString(":") {
+            "$path/libnovel_$it.so"
+        }
+        return ProcessBuilder(listOf(native.path, "--preload", libs, "$path/libnovel_node.so") + args).directory(dir).apply {
+            environment().apply {
+                clear()
+                put("HOME", root.path)
+                put("TMPDIR", app.cacheDir.path)
+                put("UV_USE_IO_URING", "0")
+                put("DSH_TELEMETRY_DISABLED", "1")
+            }
+        }
+    }
+
     private suspend fun launchNode(
         dir: File,
         candidate: RuntimeMode,
@@ -447,28 +518,13 @@ internal class Harness(private val app: Application, private val scope: Coroutin
         mcp: suspend (String) -> String = { error("offline") },
         send: suspend (String) -> String,
     ): String = coroutineScope {
-        val path = native.parent
-        val libs =
-            listOf("c", "m", "dl", "pthread", "rt", "resolv", "gcc", "stdcpp").joinToString(":") {
-                "$path/libnovel_$it.so"
-            }
         val flags =
             if (candidate == RuntimeMode.Interpreter) listOf("--jitless", "--v8-pool-size=1", "--no-node-snapshot")
             else emptyList()
         val turn = java.util.UUID.randomUUID().toString()
         val args = flags + listOf("--import", "./bridge.mjs", cli, "--profile", "writing")
-        val builder =
-            ProcessBuilder(
-                    listOf(native.path, "--preload", libs, "$path/libnovel_node.so") + args
-                )
-                .directory(dir)
-        builder.environment().apply {
-            clear()
-            put("HOME", root.path)
-            put("TMPDIR", app.cacheDir.path)
-            put("UV_USE_IO_URING", "0")
-            put("WRITING_TURN", turn)
-        }
+        val builder = nodeProcess(dir, args)
+        builder.environment()["WRITING_TURN"] = turn
         val start = elapsedRealtime()
         terminal("$ node ${args.joinToString(" ")}")
         val process =
@@ -599,7 +655,7 @@ internal fun HarnessDialog(vm: Notebook) {
                         !h.supported && !h.available -> "此设备可安装内嵌 DSH（${h.installSize}），使用 QuickJS 运行。"
                         h.active -> "环境已就绪 · 本机运行\n${h.status}"
                         h.available -> "本地环境已安装，当前使用轻量模式。"
-                        else -> "离线安装 ${h.installSize} 并自检。系统不支持独立进程时改用内嵌版。"
+                        else -> "在手机 Linux 环境用 npm 离线安装官方 DSH ${h.version}。安装材料 ${h.installSize}，请预留 1 GB。"
                     },
                     style = MaterialTheme.typography.titleSmall,
                 )

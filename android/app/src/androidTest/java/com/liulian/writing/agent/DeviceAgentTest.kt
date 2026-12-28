@@ -14,15 +14,31 @@ class DeviceAgentTest {
         val app =
             InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as android.app.Application
         org.junit.Assume.assumeTrue(app.packageName.endsWith(".testengine"))
+        val root = app.noBackupFilesDir.resolve("harness")
+        val staging = root.resolve("staging")
         val harness = Harness(app, this)
         harness.install()
-        kotlinx.coroutines.withTimeout(160000) {
+        kotlinx.coroutines.withTimeout(510000) {
             while (harness.progress.isNotBlank()) kotlinx.coroutines.delay(100)
         }
         println(harness.logs.joinToString("\n"))
         assertTrue(harness.logs.toString(), harness.available && harness.active)
+        assertFalse(staging.exists())
+        val installed = root.resolve("current")
+        assertTrue(installed.isDirectDirectoryIn(root))
+        assertFalse(installed.resolve(".install").exists())
+        assertFalse(installed.resolve("package-lock.json").exists())
+        val link = root.resolve("test-link")
+        java.nio.file.Files.createSymbolicLink(link.toPath(), installed.toPath())
+        try {
+            assertFalse(link.isDirectDirectoryIn(root))
+        } finally {
+            java.nio.file.Files.delete(link.toPath())
+        }
         assertTrue(harness.logs.toString(), harness.logs.any { "turn/end completed" in it })
         if (harness.supported) {
+            assertTrue(harness.logs.any { "npm-cli.js ci --offline" in it })
+            assertTrue(harness.logs.contains("DSH CLI · ${harness.version}"))
             assertNotEquals(harness.logs.toString(), RuntimeMode.Embedded, harness.mode)
             assertTrue(harness.logs.toString(), harness.logs.any { "stdout │ dsh: writing ready" in it })
             assertTrue(harness.logs.any { "stderr │ dsh " in it })
@@ -39,6 +55,7 @@ class DeviceAgentTest {
         }
         assertTrue(restored.logs.toString(), restored.problem.isEmpty() && restored.active)
         assertTrue(restored.logs.any { "tool/call read_chapter" in it })
+        assertFalse(installed.listFiles()!!.any { it.name.startsWith("turn-") })
         val prefs = Extensions(skills = listOf(SkillDoc("观察", "检查", "找出叙事视角", true)))
         Vault(app, extensions = true).store(prefs.encode())
         assertEquals(prefs, readExtensions(app))

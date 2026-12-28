@@ -24,10 +24,11 @@ class EngineExtensionsTest {
     @Test
     fun installationFallsBackOnlyOnFailure() = runBlocking {
         val failures = mutableListOf<RuntimeMode>()
-        val chosen =
+        try {
             selectRuntime(true, { if (it != RuntimeMode.Embedded) throw IOException() }) { mode, _ -> failures += mode }
+            fail("不能把 QuickJS 作为官方 CLI 安装成功")
+        } catch (_: IOException) {}
         assertEquals(listOf(RuntimeMode.Node, RuntimeMode.Interpreter), failures)
-        assertEquals(RuntimeMode.Embedded, chosen)
         assertEquals(
             RuntimeMode.Interpreter,
             selectRuntime(true, { if (it == RuntimeMode.Node) error("restricted") }) { _, _ -> },

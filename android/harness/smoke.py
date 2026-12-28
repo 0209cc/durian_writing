@@ -11,7 +11,7 @@ import tempfile
 import zipfile
 
 sys.dont_write_bytecode = True
-from build import DEST, ENTRY, VERSION, check_path, isolated_env, locked_packages, native_files
+from build import DEST, ENTRY, VERSION, check_path, isolated_env, manifests, files
 
 
 def extract(asset, root):
@@ -23,6 +23,19 @@ def extract(asset, root):
             path.parent.mkdir(parents=True, exist_ok=True)
             with z.open(info) as src, path.open("xb") as dst:
                 shutil.copyfileobj(src, dst)
+
+
+def install(node, root, home, arch):
+    work = root / '.install'
+    for name in ('package.json', 'package-lock.json'):
+        shutil.copyfile(work / arch / name, root / name)
+    subprocess.run([node, '.install/npm/bin/npm-cli.js', 'ci', '--offline', '--ignore-scripts',
+                    '--omit=optional', '--omit=dev', '--no-bin-links', '--no-audit', '--no-fund',
+                    '--update-notifier=false', '--cache=.install/cache', '--os=linux', '--libc=glibc',
+                    '--cpu=' + arch] + (['--force'] if os.name == 'nt' else []),  # Windows 测试机仅解包 Linux 依赖
+                   env=isolated_env(home), cwd=root, check=True, timeout=300)
+    for package in manifests(arch)[0]['dependencies']:
+        assert (root / 'node_modules' / package / 'package.json').is_file(), package
 
 
 def smoke(node, root, home, cache):
@@ -67,11 +80,11 @@ def smoke(node, root, home, cache):
     print("headless --dump-default-config: OK")
     if os.name == "nt":
         # 这份依赖只供本机测试加载配置时使用不会打进安卓包
-        key = "node_modules/node-addon-require-builtin-win32-x64-msvc"
-        for rel, data in native_files(key, locked_packages(), cache):
-            path = root / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
+        for key in ('node_modules/node-addon-require-builtin-win32-x64-msvc', 'node_modules/@koromix/koffi-win32-x64'):
+            for rel, data in files(manifests('x64')[1]['packages'][key], cache):
+                path = root / key / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
         print("Windows host fixture installed for headless --help")
     help_text = run(ENTRY, "headless", "--help")
     if "--json" not in help_text or "--session-id" not in help_text:
@@ -86,6 +99,7 @@ if __name__ == "__main__":
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--node", default=shutil.which("node"))
     parser.add_argument("--asset", type=Path, default=DEST)
+    parser.add_argument('--arch', choices=['arm64', 'x64'], default='x64')
     args = parser.parse_args()
     work = args.work.resolve()
     cache = work / "cache"
@@ -93,6 +107,11 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         root = Path(tmp) / "app"
         extract(args.asset, root)
+        extract(args.asset.with_name('npm.zip'), root)
         home = Path(tmp) / "home"
         home.mkdir()
-        smoke(str(Path(args.node).resolve()), root, home, cache)
+        node = str(Path(args.node).resolve())
+        install(node, root, home, args.arch)
+        smoke(node, root, home, cache)
+        subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / 'runtime/test_bridge.py'),
+                        node, str(root)], check=True)

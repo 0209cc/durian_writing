@@ -74,7 +74,11 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
                     LineButton({ h.enable(false) }, Modifier.weight(1f), idle && h.active) { Text("停止") }
                     LineButton({ h.verify(true) }, Modifier.weight(1f), idle && h.active) { Text("重启") }
                 }
-            Secondary("独立进程运行官方 DSH CLI，使用写作配置。QuickJS 只运行智能体循环，没有命令行。", Modifier.padding(horizontal = 6.dp))
+            Secondary(
+                if (h.supported) "手机 Linux · npm 离线安装官方 DSH CLI，使用写作配置。请预留 1 GB。"
+                else "此设备仅支持 QuickJS 轻量模式，不含 Linux 命令行。",
+                Modifier.padding(horizontal = 6.dp),
+            )
             ActionLine(InkIcon.Sparkles, "Skill 与 MCP", "管理写作技能与外部工具") { extensions() }
             SectionCaption("启动")
             PaperPanel(Modifier.fillMaxWidth()) {
@@ -98,7 +102,7 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
                             if (idle) h.verify(false) else vm.notify("请等待当前操作完成")
                         }
                     if (h.available)
-                        ActionLine(InkIcon.RefreshCw, "重新安装", "从内置运行包修复环境 · ${h.installSize}") {
+                        ActionLine(InkIcon.RefreshCw, "重新安装", "离线安装材料 · ${h.installSize}") {
                             if (idle) reinstall = true else vm.notify("请等待当前操作完成")
                         }
                     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -113,7 +117,7 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
         InkAlert(
             onDismissRequest = { reinstall = false },
             title = { Text("重新安装本机引擎？") },
-            text = { Text("请预留约 150 MB。自检通过后会启用新环境并打开自动启动，作品和密钥不受影响。") },
+            text = { Text("自检通过后会启用新环境并打开自动启动，作品和密钥不受影响。") },
             confirmButton = {
                 TextButton(
                     {

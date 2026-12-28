@@ -3,13 +3,41 @@ package com.liulian.writing
 import java.io.File
 import java.util.zip.ZipFile
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class EngineSizeTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun installationCleanupAcceptsAliasedParentsButRejectsOtherLocations() {
+        val staging = temp.newFolder("staging")
+        val tools = staging.resolve(".install")
+        assertTrue(tools.mkdir())
+        val alias = temp.root.resolve("./staging")
+        assertTrue(alias.resolve(".install").isDirectDirectoryIn(alias))
+        assertFalse(tools.isDirectDirectoryIn(temp.root))
+        assertFalse(staging.resolve("..").isDirectDirectoryIn(staging))
+        assertFalse(staging.resolve("missing").isDirectDirectoryIn(staging))
+    }
+
     @Test fun displaysDecimalMegabytesForTheActualInstalledPayload() {
         val assets = File("src/main/assets")
-        val expanded = ZipFile(assets.resolve("harness.zip")).use { zip ->
-            zip.entries().asSequence().sumOf { it.size }
+        val expanded = mapOf("harness.zip" to archiveHash, "npm.zip" to npmHash).entries.sumOf { (name, hash) ->
+            val file = assets.resolve(name)
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered().use { stream ->
+                val buf = ByteArray(65536)
+                while (true) {
+                    val count = stream.read(buf)
+                    if (count < 0) break
+                    digest.update(buf, 0, count)
+                }
+            }
+            assertEquals(hash, digest.digest().joinToString("") { "%02x".format(it) })
+            ZipFile(file).use { zip -> zip.entries().asSequence().sumOf { it.size } }
         }
         val bridge = assets.resolve("bridge").listFiles()!!.sumOf { it.length() }
         assertEquals(expanded + bridge, BuildConfig.HARNESS_BYTES)
