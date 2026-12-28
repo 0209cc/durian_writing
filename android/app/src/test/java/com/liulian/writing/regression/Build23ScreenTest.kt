@@ -84,6 +84,7 @@ class Build23ScreenTest {
             runOnIdle { vm.save(vm.library.copy(books = vm.library.books + report.toBook(vm.book))) }
             onNodeWithText("创意工坊").performClick()
             onNodeWithText("AI 拆书").performClick()
+            waitUntil(10_000) { onAllNodesWithText("我的书架").fetchSemanticsNodes().isNotEmpty() }
             onNodeWithText("我的书架").performClick()
             onNodeWithText("回看").performClick()
             onNodeWithText("春江夜航").assertIsDisplayed()
