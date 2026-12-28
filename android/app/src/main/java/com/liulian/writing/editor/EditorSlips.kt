@@ -150,6 +150,12 @@ internal class SlipMotion(private val scope: CoroutineScope, val small: Float, v
         height = (origin + travel).coerceIn(if (resize) small else 0f, if (resize || enlarged) tall else small)
     }
 
+    // 导图按实际可见高度接着拖，抵达边界后反向移动也能立即响应，松手不吸附。
+    fun resizeMap(delta: Float, minimum: Float) {
+        height = (height + delta).coerceIn(minimum, tall)
+        enlarged = height > small
+    }
+
     fun release(resize: Boolean, velocity: Float, threshold: Float, done: () -> Unit = {}) {
         val low = if (resize) small else 0f
         val high = if (resize || enlarged) tall else small
@@ -233,6 +239,13 @@ internal fun SlipPanel(
     val field = if (fieldValue.text == value) fieldValue else fieldValue.copy(text = value, composition = null)
     val threshold = with(LocalDensity.current) { 8.dp.toPx() }
     val resize = rememberDraggableState { motion.drag(it, true) }
+    // 头栏、导图工具栏、手柄各占 48 dp，至少再留一行节点。正文预留量由编辑器的 tall 限制。
+    val mapMinimum = with(LocalDensity.current) { 192.dp.toPx() }
+    val fullOnly = motion.tall <= mapMinimum
+    LaunchedEffect(graph, motion) {
+        // 键盘或窗口尺寸变化会重建 motion；从中间高度起步，给上下两个方向都留出余量。
+        if (graph && !fullOnly) motion.settle((mapMinimum + motion.tall) / 2f)
+    }
     Column(
         Modifier.fillMaxWidth()
             .clipToBounds()
@@ -256,20 +269,20 @@ internal fun SlipPanel(
             }
             if (item == Slip.Plan) MapSwitch(graph) {
                 graph = !graph
-                if (graph) motion.settle(motion.tall)
+                if (!graph) motion.settle(motion.small)
             }
             TextButton(unpin) { Text("取消悬浮", style = MaterialTheme.typography.labelMedium) }
             IconButton(hide) { Icon(InkIcon.ChevronUp, "收起${item.label}", Modifier.size(20.dp)) }
         }
-        if (graph && item == Slip.Plan) MindMapPanel(chapter.title, value, chapter.planLayout,
-            { layout -> session.update(chapter.id) { it.copy(planLayout = layout) } },
-            { item.edit(session, chapter, it) }, Modifier.weight(1f).fillMaxWidth(),
+        if (graph && item == Slip.Plan) MindMapPanel(
+            chapter.title, value, chapter.planLayout,
+            onLayout = {}, onText = {},
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            readOnly = true,
             // 横屏或键盘弹出时不挤掉正文。关闭全屏后回到原来的文字章纲。
-            fullOnly = motion.tall < with(LocalDensity.current) { 192.dp.toPx() },
+            fullOnly = fullOnly,
             onClose = { graph = false },
-            onTitle = if (chapter.finalized) null else { title ->
-                session.update(chapter.id) { it.withMapTitle(title) }
-            })
+        )
         else BasicTextField(
             field,
             { next ->
@@ -292,7 +305,8 @@ internal fun SlipPanel(
                 }
             },
         )
-        if (motion.tall > motion.small) {
+        if (graph && !fullOnly) MapHeightHandle(motion, mapMinimum)
+        else if (motion.tall > motion.small) {
             Box(
                 Modifier.fillMaxWidth()
                     .height(32.dp)
@@ -312,5 +326,28 @@ internal fun SlipPanel(
                 )
             }
         } else Spacer(Modifier.height(6.dp))
+    }
+}
+
+@Composable
+private fun MapHeightHandle(motion: SlipMotion, minimum: Float) {
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant
+    val resize = rememberDraggableState { motion.resizeMap(it, minimum) }
+    Box(
+        Modifier.fillMaxWidth()
+            .height(48.dp)
+            .draggable(resize, Orientation.Vertical, onDragStarted = { motion.grab() })
+            .clickable(role = Role.Button, onClickLabel = "切换最大或最小高度") {
+                motion.settle(if (motion.height < motion.tall) motion.tall else minimum)
+            }
+            .semantics {
+                contentDescription = "调整导图高度"
+                stateDescription = "${(motion.height / motion.tall * 100).roundToInt()}%"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("只读", Modifier.align(Alignment.CenterStart).padding(start = 8.dp), color = ink,
+            style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.size(48.dp, 4.dp).background(ink, RoundedCornerShape(2.dp)))
     }
 }

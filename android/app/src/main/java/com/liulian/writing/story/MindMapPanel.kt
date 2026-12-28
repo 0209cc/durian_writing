@@ -221,9 +221,11 @@ private fun MindBoard(
             (viewport.height - gap).coerceAtLeast(1f) / graph.bounds.height,
         )
     // 小图优先完整显示末端节点；长篇大纲则从可读的根节点开始。
-    var zoom by remember(layout, viewport) { mutableFloatStateOf(if (fit >= .5f) minOf(fit, 1f) else .68f) }
+    // 只读面板拉伸时保留中心节点与手动缩放，宽度变化时才重新定位。
+    val resetHeight = if (readOnly) 0 else viewport.height
+    var zoom by remember(layout, viewport.width, resetHeight) { mutableFloatStateOf(if (fit >= .5f) minOf(fit, 1f) else .68f) }
     var offset by
-        remember(layout, viewport) {
+        remember(layout, viewport.width, resetHeight) {
             // 超长树保留可读字号，将根停在生长方向的起点，避免空掉半屏。
             val focus = graph.bounds.center * zoom
             val rootRoom =
@@ -266,7 +268,12 @@ private fun MindBoard(
     val edit by rememberUpdatedState(start)
     val stop by rememberUpdatedState(finish)
     Column(modifier.fillMaxSize().background(c.surface.copy(.68f))) {
-        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().onSizeChanged { viewport = it }) {
+        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().onSizeChanged { size ->
+            if (readOnly && viewport.width == size.width && viewport.height > 0) {
+                offset += Offset(0f, (size.height - viewport.height) / 2f)
+            }
+            viewport = size
+        }) {
             Canvas(
                 Modifier.fillMaxSize()
                     .semantics {

@@ -52,6 +52,7 @@ class SelectionMenuTest {
         onNodeWithText("第一章").performClick()
         onNodeWithText("章纲").performClick()
         val plan = "旧港来信\n  木匣里的船票\n启程\n  失约"
+        val original = runOnIdle { vm.book.chapter.planLayout }
         onNodeWithContentDescription("章纲内容").performTextReplacement(plan)
         onNodeWithContentDescription("切换到思维导图").performClick()
         onNodeWithContentDescription("思维导图画布").assertIsDisplayed()
@@ -60,7 +61,7 @@ class SelectionMenuTest {
         captureScreen("editor-plan-map")
         onNodeWithContentDescription("切换到文字").performClick()
         onNodeWithContentDescription("章纲内容").assertTextContains(plan)
-        runOnIdle { assertEquals(4, vm.book.chapter.planLayout) }
+        runOnIdle { assertEquals(original, vm.book.chapter.planLayout) }
     }
 
     @Test

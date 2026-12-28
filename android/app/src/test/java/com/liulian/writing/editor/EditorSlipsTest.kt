@@ -1,8 +1,10 @@
 package com.liulian.writing
 
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import java.io.File
 import org.junit.Assert.*
@@ -111,7 +113,11 @@ class EditorSlipsTest {
             assertTrue(body.fetchSemanticsNode().boundsInRoot.height >= 80f)
             shot("editor-landscape")
             onNodeWithContentDescription("切换到思维导图").performClick()
-            onNodeWithContentDescription("思维导图画布").assertIsDisplayed()
+            onNodeWithContentDescription("思维导图画布").assertIsDisplayed().performTouchInput { click(center) }
+            onNodeWithContentDescription("导图节点内容").assertDoesNotExist()
+            onNodeWithContentDescription("添加一级节点").assertDoesNotExist()
+            onNodeWithContentDescription("添加子节点").assertDoesNotExist()
+            captureScreen("editor-map-landscape", dialog = true)
             onNodeWithContentDescription("退出全屏导图").performClick()
             onNodeWithContentDescription("章纲内容").assertIsDisplayed()
             body.assertIsDisplayed().assertTextContains("小舟靠岸。")
@@ -170,6 +176,65 @@ class EditorSlipsTest {
                 assertTrue(vm.library.daily.isEmpty())
             }
         }
+
+    @Test
+    fun mapResizesContinuouslyWithoutEditingTheOutlineOrLosingZoom() = with(compose) {
+        val vm = start()
+        val plan = "雾中渡口\n  藏信\n  失约\n夜航\n  钟声\n重逢"
+        val body = onNodeWithContentDescription("章节正文")
+        body.performTextInput("渡口的灯亮了，沈岚把信藏进袖中。")
+        onNodeWithText("章纲").performClick()
+        val outline = onNodeWithContentDescription("章纲内容")
+        outline.performTextReplacement(plan)
+        val before = runOnIdle { vm.book.chapter }
+        onNodeWithContentDescription("切换到思维导图").performClick()
+        val canvas = onNodeWithContentDescription("思维导图画布").assertIsDisplayed()
+        val handle = onNodeWithContentDescription("调整导图高度").assertHeightIsAtLeast(48.dp)
+        fun height() = canvas.fetchSemanticsNode().boundsInRoot.height
+        fun zoom() = canvas.fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        onNodeWithContentDescription("添加一级节点").assertDoesNotExist()
+        onNodeWithContentDescription("添加子节点").assertDoesNotExist()
+        val initialZoom = zoom()
+        onNodeWithContentDescription("放大导图").performScrollTo().performClick()
+        val enlarged = zoom()
+        assertNotEquals(initialZoom, enlarged)
+        val initial = height()
+        handle.performTouchInput { swipeDown() }
+        val pulled = height()
+        assertTrue(pulled > initial)
+        assertEquals(enlarged, zoom())
+        captureScreen("editor-map-resized")
+        handle.performTouchInput { swipeUp() }
+        assertTrue(height() < pulled)
+        handle.performClick()
+        assertTrue(height() > pulled)
+        body.assertIsDisplayed().assertTextContains(before.body)
+        handle.performClick()
+        assertTrue(height() < initial)
+        assertEquals(enlarged, zoom())
+
+        onNodeWithContentDescription("全屏导图").performScrollTo().performClick()
+        onNodeWithContentDescription("添加一级节点").assertDoesNotExist()
+        onNodeWithContentDescription("添加子节点").assertDoesNotExist()
+        captureScreen("editor-map-full", dialog = true)
+        onNodeWithContentDescription("节点列表").performClick()
+        onNodeWithText("藏信").performClick()
+        onNodeWithText("节点内容").assertIsDisplayed()
+        onNodeWithText("保存节点").assertDoesNotExist()
+        onNodeWithText("删除").assertDoesNotExist()
+        onNodeWithContentDescription("关闭面板").performClick()
+        onNodeWithContentDescription("退出全屏导图").performClick()
+        onNodeWithContentDescription("切换到文字").performClick()
+        outline.assertTextContains(plan)
+        runOnIdle {
+            assertEquals(before.title, vm.book.chapter.title)
+            assertEquals(before.planLayout, vm.book.chapter.planLayout)
+            assertEquals(plan, vm.book.chapter.plan)
+            assertEquals(before.body, vm.book.chapter.body)
+        }
+        outline.performTextReplacement("更改文字章纲")
+        runOnIdle { assertEquals("更改文字章纲", vm.book.chapter.plan) }
+    }
 
     @Test
     fun pullDownSwitchResizeAndUnpinWithoutEditingBody() =
