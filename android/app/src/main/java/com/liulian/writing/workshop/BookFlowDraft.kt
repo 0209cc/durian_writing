@@ -179,7 +179,6 @@ internal data class BookFlowDraft(
                 val title = label.replace(Regex("^第[零一二三四五六七八九十百0-9]+章[：:、.\\s]*"), "").trim()
                 Chapter(id = chapterId(i), title = "第${i + 1}章" + if (title.isEmpty()) "" else " $title", plan = detail)
             }
-        val first = chapters.first().id
         val setting =
             listOf(
                     direction(),
@@ -192,7 +191,7 @@ internal data class BookFlowDraft(
             linesOf(this[FlowPart.Cast])
                 .map { line ->
                     val (name, text) = pairOf(line)
-                    CastChange(name.ifBlank { line.take(12) }, first, text.ifBlank { line })
+                    CastChange(name.ifBlank { line.take(12) }, text = text.ifBlank { line })
                 }
                 .groupBy { it.name }
                 .values
@@ -207,7 +206,7 @@ internal data class BookFlowDraft(
                 setting,
                 sections(outlineParts + FlowPart.Threads),
                 cast,
-                linesOf(this[FlowPart.Threads]).map { ThreadNote(it, first) },
+                linesOf(this[FlowPart.Threads]).map { ThreadNote(it) },
                 world,
             )
         val blurb =

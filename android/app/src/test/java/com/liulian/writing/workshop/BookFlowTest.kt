@@ -35,7 +35,8 @@ class BookFlowTest {
         assertEquals("海岛", book.story.knowledge.single().title)
         assertEquals("信上的邮戳", book.story.threads.single().text)
         assertEquals(2, book.castCount())
-        assertTrue(book.story.cast.all { it.chapterId == book.chapter.id })
+        assertTrue(book.story.cast.all { it.chapterId == null })
+        assertNull(book.story.threads.single().chapterId)
         assertEquals(book, parseBook(book.json()))
         assertThrows(IllegalArgumentException::class.java) { draft.create(library) }
         assertThrows(IllegalArgumentException::class.java) { draft.create(library.moveToTrash(book)) }

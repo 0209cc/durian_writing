@@ -655,14 +655,15 @@ private fun RelationshipGraph(book: Book, index: Int, show: (String) -> Unit) {
             InkRule()
         }
         items(visible) { edge ->
-            val ch = book.chapters[edge.index]
+            val ch = edge.index?.let { book.chapters[it] }
             Column(
-                Modifier.fillMaxWidth().clickable { show(ch.id) }.padding(vertical = 12.dp),
+                Modifier.fillMaxWidth().then(if (ch == null) Modifier else Modifier.clickable { show(ch.id) })
+                    .padding(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Text(edge.fact.label, style = MaterialTheme.typography.titleMedium)
                 Text(edge.fact.detail)
-                Note("出自《${ch.title}》")
+                Note(if (ch == null) "全书关系" else "出自《${ch.title}》")
             }
             FormRule()
         }

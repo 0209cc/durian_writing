@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,6 +19,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -25,12 +27,13 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 
-private val sections = listOf("设定", "架构", "蓝图", "人物", "伏笔", "知识库")
+private val sections = listOf("设定", "架构", "蓝图", "情节")
 private val guides =
     listOf(
         "类型与读者\n写作语言与叙述视角\n计划章数与每章字数\n核心主题与文风",
         "故事前提\n角色名单与动机\n世界观与规则\n情节大纲与转折",
         "主角的小目标\n出场人物与场景\n冲突与转折\n章末悬念",
+        "主线事件与因果\n支线与主线的交汇\n关键转折与人物选择\n高潮与收束",
     )
 
 @Composable
@@ -93,7 +96,8 @@ internal fun Outline(book: Book, tab: Int, save: (Book) -> Unit, tools: PlanTool
         when (tab) {
             0 -> book.story.setting
             1 -> book.story.structure
-            else -> book.chapter.plan
+            2 -> book.chapter.plan
+            else -> book.story.plot
         }
     val guide = guides[tab]
     val c = MaterialTheme.colorScheme
@@ -107,7 +111,8 @@ internal fun Outline(book: Book, tab: Int, save: (Book) -> Unit, tools: PlanTool
                 when (tab) {
                     0 -> "全书设定"
                     1 -> "全书大纲"
-                    else -> "第 ${book.current + 1} 章情节"
+                    2 -> "第 ${book.current + 1} 章蓝图"
+                    else -> "全书情节"
                 },
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium,
@@ -146,7 +151,7 @@ internal fun Outline(book: Book, tab: Int, save: (Book) -> Unit, tools: PlanTool
                 else if (tools != null)
                     TextButton(
                         onClick = {
-                            tools.makeCard(if (tab == 1) "全书大纲" else book.chapter.title, draft)
+                            tools.makeCard(if (tab == 1) "全书大纲" else "全书情节", draft)
                         }
                     ) {
                         Icon(InkIcon.Copy, null, Modifier.size(18.dp))
@@ -162,6 +167,10 @@ internal fun Outline(book: Book, tab: Int, save: (Book) -> Unit, tools: PlanTool
                             )
                             if (tab == 1 && draft.isNotBlank()) append("\n已有架构供修订：\n${draft.take(5000)}")
                             if (tab == 2) append("\n以本章可知信息为限，核对当前人物关系与到期伏笔。")
+                            if (tab == 3) {
+                                if (book.story.hasStructure()) append("\n全书大纲：\n${book.story.structure.take(3000)}")
+                                if (draft.isNotBlank()) append("\n已有情节供修订：\n${draft.take(5000)}")
+                            }
                         }
                     )
                 }
@@ -186,7 +195,8 @@ internal fun Outline(book: Book, tab: Int, save: (Book) -> Unit, tools: PlanTool
             when (tab) {
                 0 -> "全书共用，随写作请求发送。"
                 1 -> "日常写作不自动发送完整大纲。"
-                else -> "蓝图只随本章的写作请求发送。"
+                2 -> "蓝图只随本章的写作请求发送。"
+                else -> "情节全书共用，不会改动章纲。"
             }
         Text(
             "${scope}AI 拟稿只预填指令，收到草案后可选「保存$title」采用。",
@@ -200,7 +210,7 @@ internal fun Outline(book: Book, tab: Int, save: (Book) -> Unit, tools: PlanTool
 @Composable
 internal fun CastTimeline(book: Book, view: StoryView, save: (Book) -> Unit, tools: PlanTools? = null) {
     var filter by rememberSaveable { mutableIntStateOf(0) }
-    var edit by remember { mutableStateOf<CastChange?>(null) }
+    var editId by rememberSaveable(book.id) { mutableStateOf<String?>(null) }
     val data = book.story
     val relationships = remember(view) { view.states.filter { it.other.isNotBlank() } }
     val entries =
@@ -211,14 +221,14 @@ internal fun CastTimeline(book: Book, view: StoryView, save: (Book) -> Unit, too
         }
     fun commit(list: List<CastChange>) {
         save(book.copy(story = data.copy(cast = list)))
-        edit = null
+        editId = null
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             if (tools != null) tools.header()
-            RecordHeading("角色与关系", "记录变化", { edit = CastChange("", book.chapter.id, "") })
+            RecordHeading("角色与关系", "记录变化", { editId = "" })
             RecordFilters(
-                listOf("当前状态 ${view.states.size}", "关系 ${relationships.size}", "时间线 ${view.history.size}"),
+                listOf("最新状态 ${view.states.size}", "关系 ${relationships.size}", "全部记录 ${view.history.size}"),
                 filter,
             ) {
                 filter = it
@@ -226,26 +236,26 @@ internal fun CastTimeline(book: Book, view: StoryView, save: (Book) -> Unit, too
             if (entries.isEmpty()) {
                 EmptyRecords(
                     if (filter == 1) InkIcon.UsersRound else InkIcon.UserRound,
-                    if (filter == 1) "暂无关系记录" else "截至第 ${book.current + 1} 章，还没有人物变化",
-                    if (filter == 1) "记录变化时填入关系对象，即可记录两人的关系。" else "点「记录变化」写下人物近况，后续章节会沿用最新状态。",
+                    if (filter == 1) "暂无关系记录" else "还没有人物记录",
+                    if (filter == 1) "填入关系对象，即可记录两人的关系。" else "点「记录变化」写下人物身份、近况或关系，供全书使用。",
                 )
             } else
                 Text(
-                    if (filter == 2) "截至第 ${book.current + 1} 章，按变化时间倒序排列"
-                    else "截至第 ${book.current + 1} 章，人物和关系分别沿用最新记录",
+                    if (filter == 2) "全书记录和原有章节变化均可在这里编辑。"
+                    else "全书记录作为初始状态，已有章节变化按章序更新。",
                     Modifier.padding(vertical = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
         }
         items(entries, key = { it.id }) { change ->
-            val chapter = "第 ${view.index(change.chapterId)!! + 1} 章起"
+            val chapter = view.castScope(change)
             RecordEntry(
                 if (change.other.isBlank()) InkIcon.UserRound else InkIcon.UsersRound,
                 change.label,
                 chapter,
                 change.text,
-                edit = { edit = change },
+                edit = { editId = change.id },
                 copy =
                     if (tools == null) null
                     else {
@@ -254,18 +264,21 @@ internal fun CastTimeline(book: Book, view: StoryView, save: (Book) -> Unit, too
             )
         }
     }
-    edit?.let { entry ->
-        val exists = entry in data.cast
-        Sheet(if (exists) "编辑变化" else "记录变化", { edit = null }) {
-            var name by remember { mutableStateOf(entry.name) }
-            var other by remember { mutableStateOf(entry.other) }
-            var text by remember { mutableStateOf(entry.text) }
+    editId?.let { id ->
+        val exists = id.isNotEmpty()
+        val entry = remember(id) { if (exists) data.cast.find { it.id == id } else CastChange("", text = "") } ?: return@let
+        Sheet(if (exists) "编辑记录" else "记录变化", { editId = null }) {
+            var name by rememberSaveable { mutableStateOf(entry.name) }
+            var other by rememberSaveable { mutableStateOf(entry.other) }
+            var text by rememberSaveable { mutableStateOf(entry.text) }
             val value = entry.copy(name = name.trim(), other = other.trim(), text = text.trim())
             val conflict =
                 data.cast.any { it.id != entry.id && it.chapterId == entry.chapterId && it.pair == value.pair }
-            Hint("从第 ${view.index(entry.chapterId)!! + 1} 章起生效。修改过去会影响后续章节，直到下一次变化。")
+            Hint(if (entry.chapterId == null) "全书共用，不绑定章节。" else "从${view.castScope(entry)}生效，直到下一次变化。")
             Field("人物姓名", name, { name = it })
-            val people = view.states.flatMap { listOf(it.name, it.other) }.filter { it.isNotBlank() }.distinct()
+            val people = remember(view) {
+                view.states.flatMap { listOf(it.name, it.other) }.filter { it.isNotBlank() }.distinct()
+            }
             if (!exists && people.isNotEmpty())
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     people.forEach { person -> TextButton(onClick = { name = person }) { Text(person) } }
@@ -274,12 +287,13 @@ internal fun CastTimeline(book: Book, view: StoryView, save: (Book) -> Unit, too
             Field(if (other.isBlank()) "身份、位置、近况与已知信息" else "两人的关系与变化原因", text, { text = it }, true)
             val same = name.isNotBlank() && value.name == value.other
             if (conflict || same)
-                Text(if (same) "请选择另一位人物" else "本章已有该记录，请直接编辑原记录。", color = MaterialTheme.colorScheme.error)
+                Text(if (same) "请选择另一位人物" else "已有相同记录，请在「全部记录」中编辑。", color = MaterialTheme.colorScheme.error)
             SaveActions(
                 exists,
                 !conflict && !same && name.isNotBlank() && text.isNotBlank(),
                 { commit(data.cast - entry) },
             ) {
+                filter = 2
                 commit((data.cast - entry) + value)
             }
         }
@@ -288,7 +302,7 @@ internal fun CastTimeline(book: Book, view: StoryView, save: (Book) -> Unit, too
 
 @Composable
 internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, tools: PlanTools? = null) {
-    var edit by remember { mutableStateOf<ThreadNote?>(null) }
+    var editId by rememberSaveable(book.id) { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableIntStateOf(0) }
     val data = book.story
     val (dueNotes, remaining) = remember(view) { view.threads.partition(view::due) }
@@ -304,12 +318,12 @@ internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, tools: P
         }
     fun commit(list: List<ThreadNote>) {
         save(book.copy(story = data.copy(threads = list)))
-        edit = null
+        editId = null
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             if (tools != null) tools.header()
-            RecordHeading("伏笔追踪", "埋下伏笔", { edit = ThreadNote("", book.chapter.id) })
+            RecordHeading("伏笔追踪", "埋下伏笔", { editId = "" })
             RecordFilters(
                 listOf(
                     "全部 ${view.threads.size}",
@@ -328,22 +342,23 @@ internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, tools: P
                         1 -> "没有到期或逾期的线索"
                         2 -> "没有待回收的线索"
                         3 -> "暂无回收记录"
-                        else -> "截至第 ${book.current + 1} 章，还没有伏笔"
+                        else -> "还没有伏笔"
                     },
-                    if (filter == 0) "点「埋下伏笔」记下线索，选定回收章节后，写作助手会在到期时收到提醒。" else "切换到「全部」查看本章可见的伏笔。",
+                    if (filter == 0) "记下线索和回收条件。目标章还没写到，也可以直接填章号。" else "切换到「全部」查看其他伏笔。",
                 )
             } else
                 Text(
-                    if (dueNotes.isEmpty()) "截至第 ${book.current + 1} 章，没有到期或逾期的伏笔。"
-                    else "截至第 ${book.current + 1} 章，${dueNotes.size} 条到期或逾期的线索会提醒写作助手。",
+                    if (view.wholeBook) "共 ${book.chapters.size} 章，按目录末章统计到期情况。"
+                    else "截至第 ${book.current + 1} 章，${dueNotes.size} 条线索到期或逾期。",
                     Modifier.padding(vertical = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
         }
         items(entries, key = { it.id }) { note ->
-            val target = view.index(note.dueId)?.let { " · 计划第 ${it + 1} 章回收" }.orEmpty()
-            val caption = "第 ${view.index(note.chapterId)!! + 1} 章埋设$target"
+            val target = view.target(note)?.let { " · 计划第 $it 章回收" }.orEmpty()
+            val origin = view.index(note.chapterId)?.let { "第 ${it + 1} 章埋设" } ?: "全书"
+            val caption = origin + target
             val status = view.status(note)
             val icon =
                 when {
@@ -357,7 +372,7 @@ internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, tools: P
                 caption,
                 note.text,
                 urgent = view.due(note),
-                edit = { edit = note },
+                edit = { editId = note.id },
                 copy =
                     if (tools == null) null
                     else {
@@ -369,35 +384,78 @@ internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, tools: P
             )
         }
     }
-    edit?.let { entry ->
-        val start = view.index(entry.chapterId)!!
-        var due by remember { mutableStateOf(entry.dueId) }
-        var resolved by remember { mutableStateOf(entry.resolvedId) }
-        var text by remember { mutableStateOf(entry.text) }
-        var choose by remember { mutableStateOf(false) }
-        Sheet("第 ${start + 1} 章埋设", { edit = null }) {
+    editId?.let { id ->
+        val exists = id.isNotEmpty()
+        val entry = remember(id) { if (exists) data.threads.find { it.id == id } else ThreadNote("") } ?: return@let
+        val start = view.index(entry.chapterId) ?: 0
+        var due by rememberSaveable { mutableStateOf(entry.dueId) }
+        var number by rememberSaveable { mutableStateOf(view.target(entry)?.toString().orEmpty()) }
+        var resolved by rememberSaveable { mutableStateOf(entry.resolvedId) }
+        var text by rememberSaveable { mutableStateOf(entry.text) }
+        var picker by rememberSaveable { mutableStateOf("") }
+        val custom = if (due != null) null else number.toIntOrNull()?.takeIf { it > start }
+        val invalid = due == null && number.isNotEmpty() && custom == null
+        val done = view.index(resolved)
+        Sheet(if (exists) "编辑伏笔" else "埋下伏笔", { editId = null }) {
             Field("线索与回收条件", text, { text = it }, true)
-            LineButton(onClick = { choose = true }) {
-                Text(view.index(due)?.let { "计划第 ${it + 1} 章回收" } ?: "选择到期章节")
+            PaperField(
+                number,
+                {
+                    number = it.trim()
+                    due = null
+                },
+                Modifier.fillMaxWidth(),
+                label = { Text("目标章节（选填）") },
+                placeholder = { Text("例如 30") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = invalid,
+                suffix = { Text("章") },
+                trailingIcon = {
+                    if (due != null || number.isNotEmpty())
+                        IconButton({ due = null; number = "" }) { Icon(InkIcon.X, "清除目标章节") }
+                },
+            )
+            if (invalid)
+                Text("请输入不小于 ${start + 1} 的整数章号。", color = MaterialTheme.colorScheme.error)
+            else if (due != null)
+                Hint(view.index(due)?.let { "跟随章节《${book.chapters[it].title}》" } ?: "目标章节在回收站，恢复后继续提醒。")
+            else Hint("可填未创建的章号，按目录顺序提醒，不会新建章节。")
+            LineButton(onClick = { picker = "due" }, modifier = Modifier.fillMaxWidth()) {
+                Text("从已有章节选择")
                 Icon(InkIcon.ChevronDown, null)
             }
-            if (due != null) TextButton(onClick = { due = null }) { Text("取消到期提醒") }
-            val done = view.index(resolved)
-            if (done != null && done <= book.current) {
+            if (done != null && (view.wholeBook || done <= book.current)) {
                 TextButton(onClick = { resolved = null }) { Text("撤销第 ${done + 1} 章的回收") }
-            } else if (resolved != book.chapter.id) {
+            } else if (view.wholeBook) {
+                TextButton(onClick = { picker = "resolved" }) { Text("标记回收章节") }
+            } else {
                 LineButton({ resolved = book.chapter.id }) { Text("确认本章已回收") }
             }
             if (entry.resolvedId != null && resolved != entry.resolvedId) Hint("保存后会替换原回收记录。")
-            SaveActions(entry in data.threads, text.isNotBlank(), { commit(data.threads - entry) }) {
-                commit((data.threads - entry) + entry.copy(text = text.trim(), dueId = due, resolvedId = resolved))
+            SaveActions(exists, text.isNotBlank() && !invalid, { commit(data.threads - entry) }) {
+                filter = 0
+                val value = entry.copy(text = text.trim(), dueId = due, dueChapter = custom, resolvedId = resolved)
+                commit((data.threads - entry) + value)
             }
         }
-        if (choose)
-            ChapterPicker(book, "选择到期章节", start, view.index(due) ?: book.current, { choose = false }) {
-                due = book.chapters[it].id
-                choose = false
+        if (picker.isNotEmpty()) {
+            val selectingDue = picker == "due"
+            val active = if (selectingDue) view.index(due) ?: custom?.minus(1) else done
+            ChapterPicker(
+                book,
+                if (selectingDue) "选择目标章节" else "标记回收章节",
+                start,
+                active?.takeIf { it in book.chapters.indices } ?: -1,
+                { picker = "" },
+            ) {
+                if (selectingDue) {
+                    due = book.chapters[it].id
+                    number = (it + 1).toString()
+                } else resolved = book.chapters[it].id
+                picker = ""
             }
+        }
     }
 }
 
@@ -681,7 +739,8 @@ internal fun ChapterPicker(
             itemsIndexed(book.chapters.drop(first)) { offset, chapter ->
                 val index = offset + first
                 Row(
-                    Modifier.fillMaxWidth().clickable { choose(index) }.padding(horizontal = 20.dp, vertical = 14.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { choose(index) }
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(

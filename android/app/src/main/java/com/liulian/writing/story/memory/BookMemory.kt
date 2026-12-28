@@ -42,8 +42,10 @@ internal fun String.usesWholeBook() =
         contains("continue writing", ignoreCase = true)
 
 private data class Entry(val at: Int, val kind: String, val name: String, val text: String) {
-    fun line(current: Int) =
-        "第${at + 1}章${if (at > current) "·后文" else ""} $kind${if (name.isBlank()) "" else " $name"}：$text"
+    fun line(current: Int): String {
+        val scope = if (at < 0) "全书" else "第${at + 1}章${if (at > current) "·后文" else ""}"
+        return "$scope $kind${if (name.isBlank()) "" else " $name"}：$text"
+    }
 }
 
 // 既要记住最新情况也要保留事情的来龙去脉
@@ -53,8 +55,14 @@ internal class BookMemory(private val book: Book, private val query: String, all
         val cast = book.story.cast.groupBy { it.chapterId }
         val clues = book.story.threads.groupBy { it.chapterId }
         val resolved = book.story.threads.groupBy { it.resolvedId }
-        val due = book.story.threads.groupBy { it.dueId }
+        val due = book.story.threads.groupBy { it.targetId(book.chapters) }
         val positions = book.chapters.mapIndexed { i, ch -> ch.id to i }.toMap()
+        fun ThreadNote.started(i: Int) = chapterId == null || (positions[chapterId] ?: Int.MAX_VALUE) <= i
+        // 全书设定仅列一次，不能冒充第一章发生的事。定时线索在目标章再提示。
+        cast[null]?.forEach { add(Entry(-1, "作者记录", it.label, it.text)) }
+        clues[null]?.filter { it.dueId == null && it.dueChapter == null }?.forEach {
+            add(Entry(-1, "伏笔计划", "", it.text))
+        }
         book.chapters.forEachIndexed { i, ch ->
             if (!all && i > book.current) return@forEachIndexed
             ch.validMemory()?.let { m ->
@@ -70,10 +78,10 @@ internal class BookMemory(private val book: Book, private val query: String, all
             cast[ch.id]?.forEach { add(Entry(i, "作者记录", it.label, it.text)) }
             clues[ch.id]?.forEach { add(Entry(i, "埋设", "", it.text)) }
             due[ch.id]
-                ?.filter { (positions[it.chapterId] ?: Int.MAX_VALUE) <= i }
+                ?.filter { it.started(i) }
                 ?.forEach { add(Entry(i, "计划回收", "", it.text)) }
             resolved[ch.id]
-                ?.filter { (positions[it.chapterId] ?: Int.MAX_VALUE) <= i }
+                ?.filter { it.started(i) }
                 ?.forEach { add(Entry(i, "已回收", "", it.text)) }
         }
     }
@@ -201,10 +209,10 @@ internal fun Book.memoryForTurn(prompt: String): BookMemory? =
 
 internal fun Book.laterMemoryIds(prompt: String): List<String> {
     if (chat.isStudioChat || !prompt.authorRequest().usesWholeBook()) return emptyList()
-    val manual = story.cast.mapTo(hashSetOf()) { it.chapterId }
+    val manual = story.cast.mapNotNullTo(hashSetOf()) { it.chapterId }
     story.threads.forEach {
-        manual.add(it.chapterId)
-        it.dueId?.let(manual::add)
+        it.chapterId?.let(manual::add)
+        it.targetId(chapters)?.let(manual::add)
         it.resolvedId?.let(manual::add)
     }
     return chapters.drop(current + 1).filter { it.validMemory() != null || it.id in manual }.map { it.id }

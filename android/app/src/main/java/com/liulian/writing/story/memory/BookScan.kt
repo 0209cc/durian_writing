@@ -95,10 +95,13 @@ private fun Book.authorEvidence(index: Int, budget: Int): String {
     val id = chapters[index].id
     val visible = chapters.take(index + 1).mapTo(hashSetOf()) { it.id }
     val notes = buildString {
-        for (person in story.cast) if (person.chapterId == id) appendLine("本章人物 ${person.label}：${person.text}")
-        for (thread in story.threads) if (thread.chapterId in visible) {
+        for (person in story.cast) {
+            if (person.chapterId == id) appendLine("本章人物 ${person.label}：${person.text}")
+            if (person.chapterId == null) appendLine("全书人物 ${person.label}：${person.text}")
+        }
+        for (thread in story.threads) if (thread.chapterId == null || thread.chapterId in visible) {
             if (thread.chapterId == id) appendLine("本章埋设：${thread.text}")
-            if (thread.dueId == id) appendLine("计划本章回收：${thread.text}")
+            if (thread.targetId(chapters) == id) appendLine("计划本章回收：${thread.text}")
             if (thread.resolvedId == id) appendLine("本章已回收：${thread.text}")
         }
     }

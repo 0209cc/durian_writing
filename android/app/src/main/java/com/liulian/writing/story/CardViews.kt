@@ -46,7 +46,6 @@ private val CardKind.example
 internal fun CardShelf(
     vm: Notebook,
     kind: CardKind,
-    chapters: () -> Unit,
     browse: () -> Unit,
     create: () -> Unit,
     bind: (WritingCard) -> Unit,
@@ -58,23 +57,12 @@ internal fun CardShelf(
     val label = "${kind.label}卡"
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clickable(role = Role.Button, onClickLabel = "选择写作章节", onClick = chapters),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(InkIcon.BookOpen, null, Modifier.size(18.dp), c.onSurfaceVariant)
-                Text(
-                    vm.book.chapter.title,
-                    Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Icon(InkIcon.ChevronDown, "选择写作章节", Modifier.size(16.dp), c.onSurfaceVariant)
-            }
+            Text(
+                "全书共用",
+                Modifier.weight(1f).padding(start = 6.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = c.onSurfaceVariant,
+            )
             TextButton(onClick = browse) {
                 Icon(kind.icon, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))

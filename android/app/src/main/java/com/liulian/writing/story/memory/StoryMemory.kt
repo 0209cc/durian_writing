@@ -145,7 +145,7 @@ internal fun Library.withMemory(owner: String, original: Chapter, result: Chapte
     return copy(books = books.map { if (it.id == owner) updated else it })
 }
 
-internal data class MemoryEdge(val fact: MemoryFact, val index: Int)
+internal data class MemoryEdge(val fact: MemoryFact, val index: Int?)
 
 internal fun Book.relations(until: Int): List<MemoryEdge> {
     val records = story.cast.filter { it.other.isNotBlank() && it.name != it.other }.groupBy { it.chapterId }
@@ -155,6 +155,7 @@ internal fun Book.relations(until: Int): List<MemoryEdge> {
                 records[ch.id]?.forEach { add(MemoryEdge(MemoryFact(it.name, it.text, it.other), i)) }
                 ch.validMemory()?.links?.asReversed()?.forEach { add(MemoryEdge(it, i)) }
             }
+            records[null]?.forEach { add(MemoryEdge(MemoryFact(it.name, it.text, it.other), null)) }
         }
         .distinctBy { it.fact.key }
 }

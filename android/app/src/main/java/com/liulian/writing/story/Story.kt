@@ -2,11 +2,10 @@ package com.liulian.writing
 
 import org.json.JSONObject
 
-// 各章分别记录人物状态和人物关系
-// 关系变化时不会覆盖人物之前的状态
+// 全书记录没有起始章；旧版逐章状态仍保留出处，写作时按章覆盖全书初始状态。
 data class CastChange(
     val name: String,
-    val chapterId: String,
+    val chapterId: String? = null,
     val text: String,
     val other: String = "",
     val id: String = uid(),
@@ -20,11 +19,15 @@ data class CastChange(
 
 data class ThreadNote(
     val text: String,
-    val chapterId: String,
+    val chapterId: String? = null,
     val dueId: String? = null,
     val resolvedId: String? = null,
     val id: String = uid(),
-)
+    // 手填章号按目录序号提醒，不创建占位章；从目录选择的目标则跟随章节 ID。
+    val dueChapter: Int? = null,
+) {
+    fun targetId(chapters: List<Chapter>): String? = dueId ?: dueChapter?.let { chapters.getOrNull(it - 1)?.id }
+}
 
 data class Knowledge(
     val title: String,
@@ -40,6 +43,7 @@ data class Story(
     val cast: List<CastChange> = emptyList(),
     val threads: List<ThreadNote> = emptyList(),
     val knowledge: List<Knowledge> = emptyList(),
+    val plot: String = "",
 )
 
 fun Story.hasSetting() = setting.isNotBlank()
@@ -52,13 +56,14 @@ fun Story.castCount(): Int = cast.people()
 
 fun Book.castCount(): Int {
     val ids = chapters.mapTo(hashSetOf()) { it.id }
-    return story.cast.filter { it.chapterId in ids }.people()
+    return story.cast.filter { it.chapterId == null || it.chapterId in ids }.people()
 }
 
 fun Story.json(): JSONObject =
     JSONObject()
         .put("setting", setting)
         .put("structure", structure)
+        .put("plot", plot)
         .put(
             "cast",
             cast.jsonRows {
@@ -78,6 +83,7 @@ fun Story.json(): JSONObject =
                     .put("text", it.text)
                     .put("chapterId", it.chapterId)
                     .put("dueId", it.dueId)
+                    .put("dueChapter", it.dueChapter)
                     .put("resolvedId", it.resolvedId)
             },
         )
@@ -105,14 +111,17 @@ fun parseStory(o: JSONObject?, remap: Map<String, String>): Story {
         o.optString("setting"),
         o.optString("structure"),
         rows("cast") { row ->
-            row.ref("chapterId")?.let { chapter ->
-                CastChange(row.getString("name"), chapter, row.getString("text"), row.optString("other"), row.key())
-            }
+            val chapter = row.ref("chapterId")
+            if (chapter == null && !row.isNull("chapterId")) null
+            else CastChange(row.getString("name"), chapter, row.getString("text"), row.optString("other"), row.key())
         },
         rows("threads") { row ->
-            row.ref("chapterId")?.let { chapter ->
-                ThreadNote(row.getString("text"), chapter, row.ref("dueId"), row.ref("resolvedId"), row.key())
-            }
+            val chapter = row.ref("chapterId")
+            if (chapter == null && !row.isNull("chapterId")) null
+            else ThreadNote(
+                row.getString("text"), chapter, row.ref("dueId"), row.ref("resolvedId"), row.key(),
+                row.optString("dueChapter").toIntOrNull()?.takeIf { it > 0 && row.isNull("dueId") },
+            )
         },
         rows("knowledge") { row ->
             val chapter = row.ref("chapterId")
@@ -127,6 +136,7 @@ fun parseStory(o: JSONObject?, remap: Map<String, String>): Story {
                     row.optString("sourceTitle"),
                 )
         },
+        plot = o.optString("plot"),
     )
 }
 
@@ -134,6 +144,7 @@ fun Book.applyPlan(text: String, mode: String): Book =
     when (mode) {
         "保存设定" -> copy(story = story.copy(setting = text))
         "保存架构" -> copy(story = story.copy(structure = text))
+        "保存情节" -> copy(story = story.copy(plot = text))
         "保存蓝图" ->
             copy(
                 chapters =
@@ -142,30 +153,39 @@ fun Book.applyPlan(text: String, mode: String): Book =
         else -> error("未知规划目标")
     }
 
-/** 只给在用章节排序并保留已归档的事件以便恢复 */
-internal class StoryView(book: Book) {
+/** 目录管理整本作品；写作上下文只看截至本章的有效记录。回收站中的章节不计入二者。 */
+internal class StoryView(book: Book, val wholeBook: Boolean = false) {
     private val position = book.chapters.mapIndexed { i, ch -> ch.id to i }.toMap()
-    private val current = book.current
+    private val current = if (wholeBook) book.chapters.lastIndex else book.current
 
     fun index(id: String?) = position[id]
 
     fun visible(id: String?) = index(id)?.let { it <= current } == true
 
-    val history = book.story.cast.filter { visible(it.chapterId) }.sortedByDescending { index(it.chapterId) }
+    val history = book.story.cast
+        .filter { it.chapterId == null || visible(it.chapterId) }
+        .sortedByDescending { index(it.chapterId) }
     val states = history.distinctBy { it.pair }
-    val threads = book.story.threads.filter { visible(it.chapterId) }
+    val threads = book.story.threads.filter { it.chapterId == null || visible(it.chapterId) }
+
+    fun castScope(change: CastChange) = index(change.chapterId)?.let { "第 ${it + 1} 章起" } ?: "全书"
+
+    fun target(note: ThreadNote) = index(note.dueId)?.plus(1) ?: note.dueChapter
 
     fun resolved(note: ThreadNote) = visible(note.resolvedId)
 
-    fun due(note: ThreadNote) = !resolved(note) && visible(note.dueId)
+    fun due(note: ThreadNote) = !resolved(note) && target(note)?.let { it <= current + 1 } == true
 
-    fun status(note: ThreadNote): String =
-        when {
-            resolved(note) -> "第 ${(index(note.resolvedId) ?: 0) + 1} 章已回收"
-            due(note) && index(note.dueId) == current -> "本章到期"
-            due(note) -> "已逾期 ${current - index(note.dueId)!!} 章"
+    fun status(note: ThreadNote): String {
+        val done = index(note.resolvedId)
+        val target = target(note)
+        return when {
+            done != null && done <= current -> "第 ${done + 1} 章已回收"
+            target == current + 1 -> if (wholeBook) "第 $target 章到期" else "本章到期"
+            target != null && target <= current -> "已逾期 ${current + 1 - target} 章"
             else -> "待回收"
         }
+    }
 }
 
 fun Book.visibleKnowledge(): List<Knowledge> {
@@ -188,7 +208,10 @@ fun Book.storyContext(): String {
     val states = view.states.sortedByDescending { it.name in relevant || it.other.isNotBlank() && it.other in relevant }
     val tasks =
         view.threads
-            .filter { view.due(it) || it.chapterId == chapter.id || it.resolvedId == chapter.id }
+            .filter {
+                view.due(it) || it.chapterId == chapter.id || it.resolvedId == chapter.id ||
+                    (it.chapterId == null && it.dueId == null && it.dueChapter == null && !view.resolved(it))
+            }
             .sortedByDescending { view.due(it) }
     // 完整架构可能透露结局所以只有作者明确要求规划时才会发送
     return buildString {
@@ -196,7 +219,7 @@ fun Book.storyContext(): String {
             if (chapter.plan.isNotBlank()) appendLine("本章蓝图：${chapter.plan.excerpt(1400)}")
             tasks.take(8).forEach { appendLine("伏笔（${view.status(it)}）：${it.text.excerpt(130)}") }
             states.take(10).forEach {
-                appendLine("${it.label.excerpt(42)}（第 ${view.index(it.chapterId)!! + 1} 章起）：${it.text.excerpt(130)}")
+                appendLine("${it.label.excerpt(42)}（${view.castScope(it)}）：${it.text.excerpt(130)}")
             }
         }
         .trimEnd()

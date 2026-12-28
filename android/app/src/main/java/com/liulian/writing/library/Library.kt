@@ -150,6 +150,7 @@ data class Book(
         when (mode) {
             "保存设定",
             "保存架构",
+            "保存情节",
             "保存蓝图" -> applyPlan(answer, mode)
             "新建章节" ->
                 copy(chapters = chapters + Chapter(title = nextChapterTitle(), body = answer), current = chapters.size)

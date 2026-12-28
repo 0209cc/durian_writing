@@ -38,7 +38,7 @@ internal fun Catalog(
     var panel by rememberSaveable { mutableStateOf("") }
     var rename by remember { mutableStateOf<Chapter?>(null) }
     var editingId by remember(book.id, tab, reverse) { mutableStateOf<String?>(null) }
-    val view = remember(book) { StoryView(book) }
+    val view = remember(book) { StoryView(book, wholeBook = true) }
     val total = remember(book.chapters) { book.chapters.sumOf { it.body.editorCount().toLong() } }
     val session = EditorSession(book, vm::edit)
     val close = { panel = "" }
@@ -47,7 +47,7 @@ internal fun Catalog(
             Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
             leading = {
                 IconButton(onClick = back) { Icon(InkIcon.ArrowLeft, "返回") }
-                IconButton(onClick = chapters) { Icon(InkIcon.Panel, "章节目录") }
+                if (tab == 0) IconButton(onClick = chapters) { Icon(InkIcon.Panel, "章节目录") }
             },
             actions = {
                 if (tab != 0) IconButton(onClick = { panel = "cards" }) { Icon(InkIcon.Search, "搜索卡片") }
@@ -222,7 +222,7 @@ internal fun Catalog(
                 enabled = !vm.busy,
             )
         } else
-            key(tab, book.chapter.id) {
+            key(tab, book.id) {
                 val kind =
                     when (tab) {
                         1 -> CardKind.Outline
@@ -237,7 +237,6 @@ internal fun Catalog(
                             CardShelf(
                                 vm,
                                 kind,
-                                chapters,
                                 browse = { panel = "cards" },
                                 create = { creating = "" to "" },
                                 bind = { card ->
@@ -255,8 +254,8 @@ internal fun Catalog(
                         .padding(horizontal = 16.dp)
                 ) {
                     when (tab) {
-                        1,
-                        2 -> Outline(book, tab, vm::edit, tools, ask)
+                        1 -> Outline(book, 1, vm::edit, tools, ask)
+                        2 -> Outline(book, 3, vm::edit, tools, ask)
                         3 -> CastTimeline(book, view, vm::edit, tools)
                         4 -> Threads(book, view, vm::edit, tools)
                     }
