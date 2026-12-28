@@ -49,6 +49,11 @@ internal suspend fun selectRuntime(
 
 private const val checkText = "小舟靠岸"
 
+internal fun engineMB(bytes: Long) = java.lang.String.format(java.util.Locale.ROOT, "%.2f MB", bytes / 1_000_000.0)
+
+internal fun engineProgress(written: Long, total: Long) =
+    "正在安装 · ${engineMB(written).removeSuffix(" MB")} / ${engineMB(total)}"
+
 /** 用官方 CLI 加载写作配置，不启动 Web 服务。QuickJS 仅作轻量运行时。 */
 internal class Harness(private val app: Application, private val scope: CoroutineScope) {
     // 安装包里的脚本在进程内不会变化，只读一次。每轮仍用新的 QuickJS 环境，不复用书稿和对话。
@@ -60,6 +65,14 @@ internal class Harness(private val app: Application, private val scope: Coroutin
     private val previous = File(root, "previous")
     private val staging = File(root, "staging")
     val supported = native.canExecute()
+    val installSize = engineMB(if (supported) BuildConfig.HARNESS_BYTES else BuildConfig.EMBEDDED_BYTES)
+    var installFraction by mutableStateOf<Float?>(null)
+        private set
+
+    private fun reportInstall(written: Long, total: Long) {
+        progress = engineProgress(written, total)
+        installFraction = (written.toFloat() / total).coerceIn(0f, 1f)
+    }
     var show by mutableStateOf(!prefs.getBoolean("seen", false))
     val version = release
     val fingerprint = archiveHash.take(8)
@@ -168,10 +181,12 @@ internal class Harness(private val app: Application, private val scope: Coroutin
         else (profileFiles + cli + "node_modules/@deepseek-ai/dsh/package.json").all { File(dir, it).isFile }
     }
 
-    private fun copyBridge(dir: File) {
+    private fun copyBridge(dir: File): Long {
+        var bytes = 0L
         for (name in profileFiles) {
-            app.assets.open("bridge/$name").use { input -> File(dir, name).outputStream().use { input.copyTo(it) } }
+            bytes += app.assets.open("bridge/$name").use { input -> File(dir, name).outputStream().use { input.copyTo(it) } }
         }
+        return bytes
     }
 
     fun restore() {
@@ -238,8 +253,9 @@ internal class Harness(private val app: Application, private val scope: Coroutin
             while (it.read(buffer) >= 0) scope.ensureActive()
         }
         check(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == archiveHash)
-        var count = 0
         var expanded = 0L
+        var reported = 0L
+        reportInstall(0L, BuildConfig.HARNESS_BYTES)
         ZipInputStream(app.assets.open("harness.zip").buffered()).use { zip ->
             while (true) {
                 scope.ensureActive()
@@ -254,12 +270,15 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                         expanded += n
                         check(expanded <= 96L * 1024 * 1024)
                         output.write(buffer, 0, n)
+                        if (expanded - reported >= 250_000) {
+                            reportInstall(expanded, BuildConfig.HARNESS_BYTES)
+                            reported = expanded
+                        }
                     }
                 }
-                if (++count % 300 == 0) progress = "正在安装 · $count 个文件"
             }
         }
-        copyBridge(staging)
+        reportInstall(expanded + copyBridge(staging), BuildConfig.HARNESS_BYTES)
     }
 
     private fun cleanTurn(folder: File) {
@@ -271,7 +290,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
 
     fun install() {
         if (progress.isNotEmpty()) return
-        progress = "准备离线安装…"
+        progress = "准备离线安装 · $installSize"
         problem = ""
         log("开始校验离线安装包")
         scope.launch {
@@ -285,18 +304,22 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                         selectRuntime(
                             supported,
                             { candidate ->
-                                progress = "自检 · ${candidate.title}"
-                                log(progress)
                                 if (candidate == RuntimeMode.Embedded) {
                                     check(
                                         staging.canonicalFile.parentFile == root.canonicalFile &&
                                             staging.name == "staging"
                                     )
                                     check(staging.deleteRecursively() && staging.mkdirs())
-                                    app.assets.open("agent.js").use { src ->
+                                    reportInstall(0L, BuildConfig.EMBEDDED_BYTES)
+                                    val bytes = app.assets.open("agent.js").use { src ->
                                         File(staging, "agent.js").outputStream().use { src.copyTo(it) }
                                     }
+                                    reportInstall(bytes, BuildConfig.EMBEDDED_BYTES)
                                 }
+                                installFraction = null
+                                val size = if (candidate == RuntimeMode.Embedded) engineMB(BuildConfig.EMBEDDED_BYTES) else installSize
+                                progress = "自检 · ${candidate.title} · $size"
+                                log(progress)
                                 selfTest(staging, candidate)
                             },
                         ) { candidate, e ->
@@ -327,6 +350,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                 problem = if (progress.startsWith("自检")) "运行时未通过自检，请查看日志。" else "安装失败，请检查可用空间后重试。"
             } finally {
                 if (problem.isNotEmpty()) log(problem)
+                installFraction = null
                 progress = ""
             }
         }
@@ -572,14 +596,14 @@ internal fun HarnessDialog(vm: Notebook) {
                 Text(
                     when {
                         installing -> h.progress
-                        !h.supported && !h.available -> "此设备可安装内嵌 DSH，使用 QuickJS 运行。"
+                        !h.supported && !h.available -> "此设备可安装内嵌 DSH（${h.installSize}），使用 QuickJS 运行。"
                         h.active -> "环境已就绪 · 本机运行\n${h.status}"
                         h.available -> "本地环境已安装，当前使用轻量模式。"
-                        else -> "离线安装并自检。系统不支持独立进程时改用内嵌版。"
+                        else -> "离线安装 ${h.installSize} 并自检。系统不支持独立进程时改用内嵌版。"
                     },
                     style = MaterialTheme.typography.titleSmall,
                 )
-                if (installing) InkProgress(Modifier.fillMaxWidth())
+                if (installing) InkProgress(Modifier.fillMaxWidth(), h.installFraction?.let { { it } })
                 if (h.problem.isNotBlank()) Text(h.problem, color = MaterialTheme.colorScheme.error)
                 Text("AI 需联网并自备密钥。发送时按需提供书稿。")
                 Text("可在「我的 → 本机引擎」切换。", style = MaterialTheme.typography.bodySmall)

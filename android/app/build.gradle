@@ -3,6 +3,13 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
+// 读取 ZIP 中央目录；按解压后的有效负载计量，避免启动时在手机上额外解压一次。
+def runtimeAssets = file('src/main/assets')
+def harnessBytes = new java.util.zip.ZipFile(new File(runtimeAssets, 'harness.zip')).withCloseable { archive ->
+    archive.entries().toList().sum { it.size }
+}
+def bridgeBytes = fileTree(new File(runtimeAssets, 'bridge')).files.sum { it.length() }
+
 android {
     namespace = 'com.liulian.writing'
     compileSdk = 37
@@ -10,8 +17,10 @@ android {
         applicationId = 'com.liulian.writing'
         minSdk = 26
         targetSdk = 36
-        versionCode = 49
+        versionCode = 50
         versionName = '1.0.0'
+        buildConfigField 'long', 'HARNESS_BYTES', "${harnessBytes + bridgeBytes}L"
+        buildConfigField 'long', 'EMBEDDED_BYTES', "${new File(runtimeAssets, 'agent.js').length()}L"
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
     }
     buildTypes {

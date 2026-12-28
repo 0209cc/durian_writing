@@ -56,7 +56,7 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
                     Text(status, style = MaterialTheme.typography.bodyMedium, color = c.primary)
                 }
             }
-            if (h.progress.isNotBlank()) InkProgress(Modifier.fillMaxWidth())
+            if (h.progress.isNotBlank()) InkProgress(Modifier.fillMaxWidth(), h.installFraction?.let { { it } })
             if (h.problem.isNotBlank()) Text(h.problem, color = c.error, style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp)) {
                 listOf("DSH" to "v${h.version}", "运行时" to (if (h.active) h.mode.title else "QuickJS")).forEach {
@@ -67,7 +67,7 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
                     }
                 }
             }
-            if (!h.available) InkButton(h::install, Modifier.fillMaxWidth(), idle) { Text("安装环境并自检") }
+            if (!h.available) InkButton(h::install, Modifier.fillMaxWidth(), idle) { Text("安装环境并自检 · ${h.installSize}") }
             else
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     InkButton({ h.verify(true) }, Modifier.weight(1f), idle && !h.active) { Text("启动") }
@@ -98,7 +98,7 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
                             if (idle) h.verify(false) else vm.notify("请等待当前操作完成")
                         }
                     if (h.available)
-                        ActionLine(InkIcon.RefreshCw, "重新安装", "从内置运行包修复环境") {
+                        ActionLine(InkIcon.RefreshCw, "重新安装", "从内置运行包修复环境 · ${h.installSize}") {
                             if (idle) reinstall = true else vm.notify("请等待当前操作完成")
                         }
                     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
