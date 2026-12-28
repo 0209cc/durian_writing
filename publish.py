@@ -11,8 +11,7 @@ import sys
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
-ROOT = Path(__file__).resolve().parent.parent
-APP = ROOT / "android"
+ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "artifacts"
 # 首个正式版（构建 47）的公开证书指纹。私钥和签名过程留在仓库外。
 RELEASE_CERT = "a4f928ce7d78f188886acb4d72cd7fa686d2a6e032618de491cfa9321a876af6"
@@ -43,14 +42,14 @@ def inputs(project):
 
 
 def pack(build, target):
-    src = inputs(APP)
+    src = inputs(ROOT)
     check(src and src == inputs(build), "Build mirror file list differs")
     for rel in src | {
         Path(s) for s in ("app/build.gradle", "app/proguard-rules.pro", "settings.gradle", "build.gradle", "gradle.properties")
     }:
-        check(filecmp.cmp(APP / rel, build / rel, shallow=False), rel)
+        check(filecmp.cmp(ROOT / rel, build / rel, shallow=False), rel)
     with ZipFile(target, "x", ZIP_DEFLATED, compresslevel=5) as z:
-        check((ROOT / "LICENSE").read_bytes() == (APP / "app/src/main/assets/GPL-3.0.txt").read_bytes(), "License mismatch")
+        check((ROOT / "LICENSE").read_bytes() == (ROOT / "app/src/main/assets/GPL-3.0.txt").read_bytes(), "License mismatch")
         for name in ("LICENSE", "README.md", "GUIDE.md"):
             z.write(ROOT / name, name)
         # 只打包首页引用的截图，避免漏图或收进未发布的素材。
@@ -60,7 +59,7 @@ def pack(build, target):
             check(path.resolve() == path, path)
             z.write(path, name)
         for rel in sorted(src | set(map(Path, EXTRA))):
-            path = APP / rel
+            path = ROOT / rel
             check(
                 path.resolve() == path
                 and path.suffix not in (".jks", ".keystore")
@@ -69,7 +68,7 @@ def pack(build, target):
             )
             name = path.relative_to(ROOT).as_posix()
             z.write(path, name)
-            if name == "android/gradlew":
+            if name == "gradlew":
                 z.getinfo(name).create_system = 3
                 z.getinfo(name).external_attr = 0o100755 << 16
     with ZipFile(target) as z:
@@ -149,5 +148,5 @@ def publish(build, tools):
 
 if __name__ == "__main__":
     if len(sys.argv) != 3:
-        sys.exit("python android/publish.py <Android project containing build> <SDK build-tools directory>")
+        sys.exit("python publish.py <Android project containing build> <SDK build-tools directory>")
     publish(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())

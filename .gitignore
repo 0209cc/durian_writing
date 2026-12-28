@@ -35,3 +35,44 @@ dist-ssr
 keystore.properties
 signing.properties
 __pycache__/
+
+# Android 构建产物与本机设置
+*.apk
+*.aar
+*.ap_
+*.aab
+*.dex
+*.class
+bin/
+gen/
+out/
+.gradle/
+.kotlin/
+build/
+local.properties
+proguard/
+.navigation/
+captures/
+*.iml
+.externalNativeBuild
+.cxx/
+
+# 构建、发布和检查工具的输出
+freeline.py
+freeline/
+freeline_project_description.json
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots
+fastlane/test_output
+fastlane/readme.md
+vcs.xml
+lint/intermediates/
+lint/generated/
+lint/outputs/
+lint/tmp/
+*.hprof
+
+# 由 runtime/native.py 还原的大型运行文件
+/runtime/.cache/
+/app/src/main/jniLibs/*/libnovel_node.so

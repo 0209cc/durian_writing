@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="android/app/src/main/res/drawable-nodpi/quill.png" width="96" alt="墨羽与朱印" />
+<img src="app/src/main/res/drawable-nodpi/quill.png" width="96" alt="墨羽与朱印" />
 
 # 榴莲写作
 
@@ -50,10 +50,9 @@
 
 ## 从源码构建
 
-使用 JDK 21、Android SDK 37 和 Python 3.11+。从 GitHub 克隆后，先还原并校验 Node.js 运行文件，再编译：
+使用 JDK 21、Android SDK 37 和 Python 3.11+。Android Studio 可直接打开仓库根目录。从 GitHub 克隆后，在根目录还原并校验 Node.js 运行文件，再编译：
 
 ```sh
-cd android
 python runtime/native.py --node-only
 ./gradlew :app:assembleDebug
 ```
@@ -62,4 +61,4 @@ Windows 下使用 `gradlew.bat`。完整源码包已包含运行文件，可跳�
 
 ## 许可
 
-项目自有代码采用 [GPL-3.0-only](LICENSE)，书稿权利归作者。感谢 [DeepSeek Harness](android/harness/NOTICES.txt)、[Node.js](android/app/src/main/assets/native-notices.txt)、[Lucide](android/app/src/main/assets/lucide-license.txt)、[霞鹜文楷](android/app/src/main/assets/LXGWWenKaiGBScreen-OFL-1.1.txt) 和 [Noto Serif SC](android/app/src/main/assets/NotoSerifSC-OFL-1.1.txt)。第三方组件及素材保留各自许可。
+项目自有代码采用 [GPL-3.0-only](LICENSE)，书稿权利归作者。感谢 [DeepSeek Harness](harness/NOTICES.txt)、[Node.js](app/src/main/assets/native-notices.txt)、[Lucide](app/src/main/assets/lucide-license.txt)、[霞鹜文楷](app/src/main/assets/LXGWWenKaiGBScreen-OFL-1.1.txt) 和 [Noto Serif SC](app/src/main/assets/NotoSerifSC-OFL-1.1.txt)。第三方组件及素材保留各自许可。
