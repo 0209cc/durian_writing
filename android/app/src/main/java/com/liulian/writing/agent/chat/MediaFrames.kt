@@ -65,12 +65,17 @@ internal class MediaTurn(private val frames: List<MediaFrame>) {
     private fun textPart(text: String) = JSONObject().put("type", "text").put("text", text)
 }
 
-/** 作者确认当前草稿后才在后台准备附件并在本轮工具调用中反复使用 */
+internal fun List<ChatFile>.framesPerFile(): Int {
+    val count = count { it.visual && it.sourceId != null }
+    return if (count == 0) 0 else minOf(4, MAX_FRAMES / count)
+}
+
+/** 作者发送当前草稿后才在后台准备附件并在本轮工具调用中反复使用 */
 internal fun Context.prepareMedia(files: List<ChatFile>): MediaTurn {
     require(files.size <= 4)
     val visual = files.filter { it.visual && it.sourceId != null }
     val frames = mutableListOf<MediaFrame>()
-    val limit = if (visual.isEmpty()) 0 else minOf(4, MAX_FRAMES / visual.size)
+    val limit = files.framesPerFile()
     for (file in visual) {
         val src = original(file)
         val name = JSONObject.quote(file.name)

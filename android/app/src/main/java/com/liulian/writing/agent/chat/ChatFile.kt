@@ -7,6 +7,8 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -109,11 +111,14 @@ internal fun JSONObject.chatFiles(trusted: Boolean = false): List<ChatFile> {
 }
 
 private val Context.attachmentDir
-    get() = File(noBackupFilesDir, "chat-attachments")
+    get() = File(noBackupFilesDir, "chat-attachments").also {
+        // 系统提供的应用目录可能有别名，只拒绝我们自己管理的目录和 UUID 文件上的链接。
+        if (Files.isSymbolicLink(it.toPath())) throw AttachmentException("附件目录不可用")
+    }
 
 internal fun Context.original(file: ChatFile): File {
     val src = file.sourceId?.let { File(attachmentDir, it) }
-    if (src == null || !src.isFile || src.length() != file.bytes || src.canonicalFile != src.absoluteFile)
+    if (src == null || !Files.isRegularFile(src.toPath(), NOFOLLOW_LINKS) || src.length() != file.bytes)
         throw AttachmentException("本机没有附件原件，请重新添加")
     return src
 }
