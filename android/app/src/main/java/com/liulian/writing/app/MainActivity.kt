@@ -94,6 +94,8 @@ enum class Page(val tab: Boolean = false) {
     Profile(true),
     Materials(true),
     Catalog,
+    ChapterPlans,
+    ChapterTrash,
     Editor,
     Settings,
     Models,
@@ -255,6 +257,8 @@ private fun Workspace(vm: Notebook) {
                             Page.Stats -> WritingStats(vm, back)
                             Page.EditProfile -> EditProfile(vm, back)
                             Page.RecycleBin -> RecycleBin(vm, back)
+                            Page.ChapterPlans -> ChapterPlansPage(vm, back)
+                            Page.ChapterTrash -> ChapterTrashPage(vm, back)
                             Page.Settings -> tabs.SaveableStateProvider(page.name) { Settings(vm, back, open) }
                             else ->
                                 tabs.SaveableStateProvider(

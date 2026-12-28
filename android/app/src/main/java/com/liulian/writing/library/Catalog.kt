@@ -50,7 +50,8 @@ internal fun Catalog(
                 if (tab == 0) IconButton(onClick = chapters) { Icon(InkIcon.Panel, "章节目录") }
             },
             actions = {
-                if (tab != 0) IconButton(onClick = { panel = "cards" }) { Icon(InkIcon.Search, "搜索卡片") }
+                if (tab == 0) TextButton(onClick = { open(Page.ChapterPlans) }) { Text("章纲") }
+                else IconButton(onClick = { panel = "cards" }) { Icon(InkIcon.Search, "搜索卡片") }
             },
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -88,7 +89,7 @@ internal fun Catalog(
                     androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width >=
                         with(androidx.compose.ui.platform.LocalDensity.current) { 396.dp.roundToPx() }
                 )
-                    IconButton(onClick = { panel = "trash" }) { Icon(InkIcon.Trash, "章节回收站") }
+                    IconButton(onClick = { open(Page.ChapterTrash) }) { Icon(InkIcon.Trash, "章节回收站") }
                 IconButton(onClick = { reverse = !reverse }) {
                     Icon(if (reverse) InkIcon.ArrowDown else InkIcon.ArrowUp, if (reverse) "切换为正序" else "切换为倒序")
                 }
@@ -300,38 +301,13 @@ internal fun Catalog(
                         close()
                         export()
                     }
-                    tile(InkIcon.Trash, "章节回收站", "${book.removed.size} 章") { panel = "trash" }
-                }
-            }
-        "trash" ->
-            PaperSheet("章节回收站", close) {
-                if (book.removed.isEmpty()) Text("暂无删除的章节", Modifier.padding(16.dp), color = c.onSurfaceVariant)
-                LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                    items(book.removed, key = { it.chapter.id }) { item ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                item.chapter.title,
-                                Modifier.weight(1f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            TextButton(
-                                onClick = {
-                                    session.restore(item.chapter.id)
-                                    close()
-                                }
-                            ) {
-                                Text("恢复")
-                            }
-                            IconButton(
-                                onClick = {
-                                    rename = item.chapter
-                                    panel = "purge"
-                                }
-                            ) {
-                                Icon(InkIcon.Trash2, "永久删除${item.chapter.title}", tint = c.error)
-                            }
-                        }
+                    tile(InkIcon.Trash, "章节回收站", "${book.removed.size} 章") {
+                        close()
+                        open(Page.ChapterTrash)
+                    }
+                    tile(InkIcon.NotebookText, "全书章纲", "逐章编辑或 AI 填空") {
+                        close()
+                        open(Page.ChapterPlans)
                     }
                 }
             }
@@ -358,11 +334,6 @@ internal fun Catalog(
                 Confirm("删除「${ch.title}」？", "可在章节回收站恢复。", close) {
                     session.delete(ch.id)
                     close()
-                }
-            "purge" ->
-                Confirm("永久删除「${ch.title}」？", "正文、版本及关联规划将无法恢复。", close) {
-                    session.purge(ch.id)
-                    panel = "trash"
                 }
         }
     }

@@ -72,7 +72,11 @@ internal fun WritingDrawer(
                                 if (page != Page.Chat) open(Page.Chat)
                             }
                         else
-                            EditorChapters(vm.book, EditorSession(vm.book, vm::edit), close, vm.busy) {
+                            EditorChapters(
+                                vm.book, EditorSession(vm.book, vm::edit), close, vm.busy,
+                                openTrash = { close(); open(Page.ChapterTrash) },
+                                openPlans = { close(); open(Page.ChapterPlans) },
+                            ) {
                                 close()
                                 if (page == Page.Catalog) open(Page.Editor)
                             }

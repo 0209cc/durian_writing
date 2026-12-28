@@ -36,10 +36,10 @@ internal fun EditorChapters(
     session: EditorSession,
     close: () -> Unit,
     locked: Boolean,
+    openTrash: () -> Unit,
+    openPlans: () -> Unit,
     selectedChapter: () -> Unit,
 ) {
-    var trash by rememberSaveable { mutableStateOf(false) }
-    var purgeId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -54,9 +54,7 @@ internal fun EditorChapters(
         }
     Column(Modifier.fillMaxSize().imePadding().padding(12.dp)) {
         PaperHeader(
-            leading = {
-                if (book.removed.isNotEmpty()) EditorIcon(InkIcon.Trash, "章节回收站", !locked) { trash = true }
-            },
+            leading = { EditorIcon(InkIcon.Trash, "章节回收站", !locked, openTrash) },
             actions = { EditorIcon(InkIcon.X, "关闭目录", click = close) },
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -85,6 +83,7 @@ internal fun EditorChapters(
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.onSurfaceVariant,
             )
+            TextButton(onClick = openPlans, enabled = !locked) { Text("全书章纲") }
             EditorIcon(InkIcon.ArrowDownWideNarrow, if (reverse) "切换为正序" else "切换为倒序") { reverse = !reverse }
         }
         key(query, reverse) {
@@ -92,7 +91,7 @@ internal fun EditorChapters(
                 rememberLazyListState(
                     if (query.isBlank()) (if (reverse) book.chapters.lastIndex - book.current else book.current) else 0
                 )
-            val revealed = remember(book.id, locked, renameId, trash) { mutableStateOf<String?>(null) }
+            val revealed = remember(book.id, locked, renameId) { mutableStateOf<String?>(null) }
             LazyColumn(Modifier.weight(1f), state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (matches.isEmpty()) item { Text("没有匹配的章节", Modifier.padding(12.dp)) }
                 itemsIndexed(matches, key = { _, item -> item.id }) { _, item ->
@@ -172,43 +171,6 @@ internal fun EditorChapters(
             },
             Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp).semantics { contentDescription = "新建章节" },
             enabled = !locked,
-        )
-    }
-    if (trash)
-        EditorDialog("章节回收站", { trash = false }) {
-            book.removed.forEach { entry ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(entry.chapter.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    TextButton(
-                        onClick = {
-                            session.restore(entry.chapter.id)
-                            trash = false
-                            close()
-                        }
-                    ) {
-                        Text("恢复")
-                    }
-                    EditorIcon(InkIcon.Trash2, "永久删除${entry.chapter.title}") { purgeId = entry.chapter.id }
-                }
-            }
-        }
-    purgeId?.let { id ->
-        InkAlert(
-            onDismissRequest = { purgeId = null },
-            title = { Text("永久删除本章？") },
-            text = { Text("本章正文、版本、批注、章纲、便签、摘要和绑定本章的人物、伏笔及知识库记录将永久删除，无法恢复。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        session.purge(id)
-                        purgeId = null
-                        if (session.book.removed.isEmpty()) trash = false
-                    }
-                ) {
-                    Text("永久删除", color = colors.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { purgeId = null }) { Text("取消") } },
         )
     }
     book.chapters
