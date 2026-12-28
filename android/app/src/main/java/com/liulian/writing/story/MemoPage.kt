@@ -35,16 +35,23 @@ internal fun MemoPage(
     body: String,
     chapter: String?,
     setTitle: (String) -> Unit,
-    change: (String) -> Unit,
+    change: (String, List<MemoInk>) -> Unit,
     close: () -> Unit,
     inkIndex: Int,
+    inks: List<MemoInk>,
     setInk: (Int) -> Unit,
     remove: (() -> Unit)? = null,
 ) {
     val c = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val buffer = rememberSaveable(id, saver = EditorBuffer.saver(body)) { EditorBuffer(body, TextRange(body.length)) }
-    SideEffect { buffer.sync(body) }
+    val runs = remember(body.length, inkIndex, inks) { memoRuns(body.length, inkIndex, inks) }
+    val field = buffer.value
+    val fieldInks = remember(field.annotatedString) { field.memoInks() }
+    SideEffect {
+        buffer.sync(body)
+        if (field.text != body || fieldInks != runs) buffer.edit(buffer.value.withMemoInks(runs))
+    }
     var preview by rememberSaveable(id) { mutableStateOf(false) }
     var choosingInk by remember(id) { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -59,28 +66,14 @@ internal fun MemoPage(
     fun commit(value: TextFieldValue, typing: Boolean = false) {
         val changed = buffer.value.text != value.text
         buffer.edit(value, typing)
-        if (changed) change(value.text)
+        if (changed) change(value.text, value.memoInks())
     }
     fun history(forward: Boolean) {
         buffer.step(forward)
-        change(buffer.value.text)
+        change(buffer.value.text, buffer.value.memoInks())
     }
-    val field = buffer.value
-    val colors = remember(c, inkIndex) { MemoColors(c, inkIndex) }
-    val ink =
-        remember(colors) {
-            VisualTransformation { text ->
-                val styled = AnnotatedString.Builder(text)
-                var start = 0
-                for (line in text.text.lineSequence()) {
-                    val end = start + line.length
-                    if (line.isNotEmpty())
-                        styled.addStyle(colors.style(line.memoStyle()), start, end)
-                    start = end + 1
-                }
-                TransformedText(styled.toAnnotatedString(), OffsetMapping.Identity)
-            }
-        }
+    val pen = c.memoColor(inkIndex)
+    val ink = remember(c, inkIndex, runs) { memoTransformation(c, inkIndex, runs, format = true) }
     // 纸面由外层铺到系统栏下，便签只补上与素材库相同的页眉山景。
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         InkMargin()
@@ -133,7 +126,7 @@ internal fun MemoPage(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = "便签标题" },
                     singleLine = true,
                     readOnly = preview,
-                    textStyle = type.headlineLarge.copy(color = colors.text),
+                    textStyle = type.headlineLarge.copy(color = c.onSurface),
                     cursorBrush = SolidColor(c.tertiary),
                     decorationBox = { input ->
                         Box(contentAlignment = Alignment.CenterStart) {
@@ -148,16 +141,17 @@ internal fun MemoPage(
                     },
                 )
                 if (preview) {
-                    MemoPreview(field.text, colors, Modifier.weight(1f)) { commit(field.toggleMemoTask(it)) }
+                    val styled = remember(field.text, ink) { ink.filter(AnnotatedString(field.text)).text }
+                    MemoPreview(styled, Modifier.weight(1f)) { commit(field.toggleMemoTask(it)) }
                 } else
                     BasicTextField(
-                        field,
-                        { next -> commit(buffer.value.continueMemo(next), true) },
+                        field.copy(text = field.text),
+                        { next -> commit(buffer.value.typeMemo(next, inkIndex), true) },
                         Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp).semantics {
                             contentDescription = "便签内容"
                         },
-                        textStyle = type.bodyLarge.copy(color = colors.text, lineHeight = 30.sp),
-                        cursorBrush = SolidColor(c.tertiary),
+                        textStyle = type.bodyLarge.copy(color = c.onSurface, lineHeight = 30.sp),
+                        cursorBrush = SolidColor(pen),
                         visualTransformation = ink,
                         decorationBox = { input ->
                             Box(Modifier.fillMaxSize(), propagateMinConstraints = true) {
@@ -172,15 +166,16 @@ internal fun MemoPage(
                 HorizontalDivider(color = c.outlineVariant)
                 if (choosingInk) {
                     MemoPalette(inkIndex) {
+                        buffer.endTyping()
                         setInk(it)
                         choosingInk = false
                     }
                 }
                 Row(Modifier.fillMaxWidth()) {
                     IconButton({ choosingInk = !choosingInk }, Modifier.size(48.dp)) {
-                        Icon(InkIcon.Palette, "字体颜色", tint = colors.text)
+                        Icon(InkIcon.Palette, "字体颜色", tint = pen)
                     }
-                    MemoToolbar(field) { commit(it) }
+                    MemoToolbar(field, inkIndex) { commit(it) }
                 }
             }
         }
@@ -224,24 +219,35 @@ private fun MemoPalette(current: Int, choose: (Int) -> Unit) {
     }
 }
 
-private class MemoColors(c: ColorScheme, index: Int) {
-    val text = c.memoColor(index)
-    private val accent = if (index == DEFAULT_MEMO_INK) c.tertiary else text
-    private val muted = if (index == DEFAULT_MEMO_INK) c.onSurfaceVariant else text
+internal fun memoTransformation(c: ColorScheme, ink: Int, inks: List<MemoInk>, format: Boolean = false) =
+    VisualTransformation { text ->
+        val styled = AnnotatedString.Builder(text)
+        if (format) {
+            var start = 0
+            for (line in text.text.splitToSequence('\n')) {
+                val end = start + line.length
+                if (line.isNotEmpty()) styled.addStyle(c.memoStyle(line.memoStyle()), start, end)
+                start = end + 1
+            }
+        }
+        for (run in memoRuns(text.length, ink, inks)) {
+            if (run.ink != DEFAULT_MEMO_INK) styled.addStyle(SpanStyle(color = c.memoColor(run.ink)), run.start, run.end)
+        }
+        TransformedText(styled.toAnnotatedString(), OffsetMapping.Identity)
+    }
 
-    fun style(style: MemoStyle) =
+private fun ColorScheme.memoStyle(style: MemoStyle) =
     when (style) {
         MemoStyle.Heading -> SpanStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold)
         MemoStyle.Subheading -> SpanStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         MemoStyle.Small -> SpanStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        MemoStyle.Quote -> SpanStyle(color = accent)
-        MemoStyle.Done -> SpanStyle(color = muted, textDecoration = TextDecoration.LineThrough)
+        MemoStyle.Quote -> SpanStyle(color = tertiary)
+        MemoStyle.Done -> SpanStyle(color = onSurfaceVariant, textDecoration = TextDecoration.LineThrough)
         else -> SpanStyle()
     }
-}
 
 @Composable
-private fun MemoToolbar(field: TextFieldValue, update: (TextFieldValue) -> Unit) {
+private fun MemoToolbar(field: TextFieldValue, ink: Int, update: (TextFieldValue) -> Unit) {
     val at = field.text.lastIndexOf('\n', field.selection.min - 1) + 1
     val active =
         field.text.substring(at, field.text.indexOf('\n', at).let { if (it < 0) field.text.length else it }).memoStyle()
@@ -253,7 +259,7 @@ private fun MemoToolbar(field: TextFieldValue, update: (TextFieldValue) -> Unit)
             val selected = style == active || style == MemoStyle.Task && task
             val label = if (style != MemoStyle.Done) style.label else if (active == MemoStyle.Done) "取消勾选" else "勾选当前项"
             IconButton(
-                { update(if (style == MemoStyle.Done) field.toggleMemoTask(at) else field.styleMemo(style)) },
+                { update(if (style == MemoStyle.Done) field.toggleMemoTask(at) else field.styleMemo(style, ink)) },
                 Modifier.size(48.dp).semantics {
                     contentDescription = label
                     this.selected = selected
@@ -277,19 +283,19 @@ private fun MemoToolbar(field: TextFieldValue, update: (TextFieldValue) -> Unit)
 }
 
 @Composable
-private fun MemoPreview(body: String, colors: MemoColors, modifier: Modifier, toggle: (Int) -> Unit) {
+private fun MemoPreview(body: AnnotatedString, modifier: Modifier, toggle: (Int) -> Unit) {
     val c = MaterialTheme.colorScheme
     val lines =
-        remember(body) {
+        remember(body.text) {
             var at = 0
-            body.split('\n').map { line -> (at to line).also { at += line.length + 1 } }
+            body.text.split('\n').map { line -> (at to line).also { at += line.length + 1 } }
         }
     LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 8.dp)) {
         itemsIndexed(lines) { _, (at, line) ->
             val style = line.memoStyle()
             val checked = style == MemoStyle.Done
             val task = checked || style == MemoStyle.Task
-            val text = line.drop(line.memoMark().length)
+            val contentStart = at + line.memoMark().length
             Row(
                 Modifier.fillMaxWidth()
                     .then(
@@ -303,7 +309,7 @@ private fun MemoPreview(body: String, colors: MemoColors, modifier: Modifier, to
                     MemoStyle.Done,
                     MemoStyle.Task -> Checkbox(checked, null, Modifier.padding(end = 10.dp))
                     MemoStyle.Ordered,
-                    MemoStyle.Bullet -> Text(line.memoMark(), Modifier.widthIn(min = 30.dp), color = c.tertiary)
+                    MemoStyle.Bullet -> Text(body.subSequence(at, contentStart), Modifier.widthIn(min = 30.dp), color = c.tertiary)
                     MemoStyle.Quote ->
                         Text(
                             "“",
@@ -314,9 +320,9 @@ private fun MemoPreview(body: String, colors: MemoColors, modifier: Modifier, to
                     else -> Unit
                 }
                 Text(
-                    buildAnnotatedString { withStyle(colors.style(style)) { append(text) } },
+                    body.subSequence(contentStart, at + line.length),
                     Modifier.padding(vertical = 4.dp),
-                    color = colors.text,
+                    color = c.onSurface,
                     style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 30.sp),
                 )
             }

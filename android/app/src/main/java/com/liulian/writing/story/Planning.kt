@@ -387,6 +387,19 @@ internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, tools: P
     editId?.let { id ->
         val exists = id.isNotEmpty()
         val entry = remember(id) { if (exists) data.threads.find { it.id == id } else ThreadNote("") } ?: return@let
+        ThreadEditor(book, view, entry, exists, { editId = null }, { commit(data.threads - entry) }) { value ->
+            filter = 0
+            commit((data.threads - entry) + value)
+        }
+    }
+}
+
+@Composable
+internal fun ThreadEditor(
+    book: Book, view: StoryView, entry: ThreadNote, exists: Boolean, close: () -> Unit,
+    remove: () -> Unit = {}, save: (ThreadNote) -> Unit,
+) {
+    key(entry.id) {
         val start = view.index(entry.chapterId) ?: 0
         var due by rememberSaveable { mutableStateOf(entry.dueId) }
         var number by rememberSaveable { mutableStateOf(view.target(entry)?.toString().orEmpty()) }
@@ -396,7 +409,7 @@ internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, tools: P
         val custom = if (due != null) null else number.toIntOrNull()?.takeIf { it > start }
         val invalid = due == null && number.isNotEmpty() && custom == null
         val done = view.index(resolved)
-        Sheet(if (exists) "编辑伏笔" else "埋下伏笔", { editId = null }) {
+        Sheet(if (exists) "编辑伏笔" else "埋下伏笔", close) {
             Field("线索与回收条件", text, { text = it }, true)
             PaperField(
                 number,
@@ -433,10 +446,9 @@ internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, tools: P
                 LineButton({ resolved = book.chapter.id }) { Text("确认本章已回收") }
             }
             if (entry.resolvedId != null && resolved != entry.resolvedId) Hint("保存后会替换原回收记录。")
-            SaveActions(exists, text.isNotBlank() && !invalid, { commit(data.threads - entry) }) {
-                filter = 0
+            SaveActions(exists, text.isNotBlank() && !invalid, remove) {
                 val value = entry.copy(text = text.trim(), dueId = due, dueChapter = custom, resolvedId = resolved)
-                commit((data.threads - entry) + value)
+                save(value)
             }
         }
         if (picker.isNotEmpty()) {

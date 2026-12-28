@@ -112,7 +112,7 @@ internal fun EditorFind(
     book: Book,
     replace: (DraftBatch) -> Boolean,
     locate: (TextRange?) -> Unit,
-    revise: (TextFieldValue) -> Unit,
+    revise: (TextFieldValue, List<TextMark>) -> Unit,
     close: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -177,7 +177,8 @@ internal fun EditorFind(
                             if (at != null) {
                                 val updated = body.replaceRange(at, at + query.length, replacement)
                                 anchor = at + replacement.length
-                                revise(TextFieldValue(updated, TextRange(anchor)))
+                                revise(TextFieldValue(updated, TextRange(anchor)),
+                                    book.chapter.marks.afterReplace(intArrayOf(at), query.length, replacement.length))
                                 Toast.makeText(context, "已替换 1 处，可撤销", Toast.LENGTH_SHORT).show()
                             }
                         },
@@ -229,7 +230,8 @@ internal fun EditorFind(
                     onClick = {
                         confirm = false
                         if (canReplace && !tooLarge) {
-                            revise(TextFieldValue(body.replace(query, replacement), TextRange(hits.first())))
+                            revise(TextFieldValue(body.replace(query, replacement), TextRange(hits.first())),
+                                book.chapter.marks.afterReplace(hits, query.length, replacement.length))
                             anchor = 0
                             Toast.makeText(context, "已替换 ${hits.size} 处，可撤销", Toast.LENGTH_SHORT).show()
                         }

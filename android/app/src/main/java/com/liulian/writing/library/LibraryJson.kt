@@ -8,6 +8,25 @@ private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
 private fun JSONObject.memoInkIndex() =
     optInt("memoInk", DEFAULT_MEMO_INK).takeIf { it in characterInks.indices } ?: DEFAULT_MEMO_INK
 
+private fun JSONObject.putInks(inks: List<MemoInk>) {
+    if (inks.isNotEmpty()) put("memoInks", JSONArray().also { rows ->
+        for (span in inks) rows.put(JSONArray().put(span.start).put(span.end).put(span.ink))
+    })
+}
+
+private fun JSONObject.readInks(length: Int): List<MemoInk> {
+    val rows = optJSONArray("memoInks") ?: return emptyList()
+    val spans = buildList {
+        for (i in 0 until minOf(length, rows.length())) {
+            val row = rows.optJSONArray(i) ?: continue
+            val ink = row.optInt(2, DEFAULT_MEMO_INK)
+            if (ink in DEFAULT_MEMO_INK..characterInks.lastIndex)
+                add(MemoInk(row.optInt(0), row.optInt(1), ink))
+        }
+    }
+    return memoRuns(length, memoInkIndex(), spans)
+}
+
 fun Chapter.json() =
     JSONObject()
         .put("id", id)
@@ -18,6 +37,11 @@ fun Chapter.json() =
         .put("memo", memo)
         .put("memoTitle", memoTitle)
         .apply { if (memoInk != DEFAULT_MEMO_INK) put("memoInk", memoInk) }
+        .apply {
+            putInks(memoInks)
+            putMarks(marks)
+            if (planLayout != 0) put("planLayout", planLayout)
+        }
         .put("memory", memory?.json())
         .put("revision", revision.json())
         .put("finalized", finalized)
@@ -38,6 +62,7 @@ fun Book.json(local: Boolean = false) =
         .put("memos", memos.jsonRows { note ->
             JSONObject().put("id", note.id).put("title", note.title).put("text", note.text)
                 .apply { if (note.ink != DEFAULT_MEMO_INK) put("memoInk", note.ink) }
+                .apply { putInks(note.inks) }
         })
         .put("images", images.jsonRows {
             JSONObject().put("name", it.name).put("image", it.image).put("id", it.id)
@@ -123,10 +148,11 @@ fun parseBook(o: JSONObject, fresh: Boolean = false): Book {
     fun chapter(row: JSONObject): Chapter {
         val key = id(row)
         if (row.has("id")) require(remap.put(row.getString("id"), key) == null) { "章节编号重复" }
+        val body = row.optString("body", row.optString("content"))
         return Chapter(
             key,
             row.getString("title"),
-            row.optString("body", row.optString("content")),
+            body,
             row.optString("summary"),
             row.optString("plan"),
             parseRevision(row.optJSONObject("revision")),
@@ -136,6 +162,9 @@ fun parseBook(o: JSONObject, fresh: Boolean = false): Book {
             row.optJSONObject("memory").storedMemory(),
             row.optString("memoTitle"),
             row.memoInkIndex(),
+            memoInks = row.readInks(row.optString("memo").length),
+            marks = row.readMarks(body),
+            planLayout = row.optInt("planLayout").coerceIn(0, 4),
         )
     }
     val chapters = o.getJSONArray("chapters").objects().map(::chapter).ifEmpty { listOf(Chapter(title = "第一章")) }
@@ -221,7 +250,8 @@ fun parseBook(o: JSONObject, fresh: Boolean = false): Book {
         shelfWorkspace = !fresh && o.optBoolean("shelfWorkspace"),
         trashedAt = if (!fresh && o.optBoolean("trash")) o.optLong("trashedAt").coerceAtLeast(0L) else 0L,
         memos = o.optJSONArray("memos")?.objects().orEmpty().map {
-            LooseMemo(id(it), it.optString("title"), it.optString("text"), it.memoInkIndex())
+            val text = it.optString("text")
+            LooseMemo(id(it), it.optString("title"), text, it.memoInkIndex(), it.readInks(text.length))
         }.also { notes -> require(notes.map { it.id }.distinct().size == notes.size) { "便签编号重复" } },
     )
 }

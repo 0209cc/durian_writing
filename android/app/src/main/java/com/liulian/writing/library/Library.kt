@@ -17,6 +17,9 @@ data class Chapter(
     val memory: ChapterMemory? = null,
     val memoTitle: String = "",
     val memoInk: Int = DEFAULT_MEMO_INK,
+    val memoInks: List<MemoInk> = emptyList(),
+    val marks: List<TextMark> = emptyList(),
+    val planLayout: Int = 0,
 ) {
     internal val checkedMemory by lazy { memory?.takeIf { it.source == body.memoryStamp() } }
 }
@@ -190,7 +193,8 @@ data class Book(
                         chapters.mapIndexed { i, ch ->
                             if (i != current) ch
                             else if (mode == "保存摘要") ch.copy(summary = answer)
-                            else if (ch.finalized) ch else ch.copy(body = joinText(ch.body, answer))
+                            else if (ch.finalized) ch else ch.copy(body = joinText(ch.body, answer),
+                                marks = if (ch.body.isBlank()) emptyList() else ch.marks)
                         }
                 )
             else -> error("未知写入目标")

@@ -1,11 +1,64 @@
 package com.liulian.writing
 
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.*
 import org.junit.Test
 
 class MemoTest {
+    @Test
+    fun changingPenFreezesLegacyInksAndRoundTripsMixedNotes() {
+        val legacy = Book().let { book ->
+            book.copy(chapters = listOf(book.chapter.copy(memo = "旧稿", memoInk = 1)),
+                memos = listOf(LooseMemo(book.chapter.id, text = "旧稿")))
+        }
+        val id = legacy.chapter.id
+        val switched = legacy.updateMemo(id, true, ink = 0).updateMemo(id, false, ink = 2)
+        assertEquals(listOf(MemoInk(0, 2, 1)), switched.chapter.memoInks)
+        assertEquals(listOf(MemoInk(0, 2, DEFAULT_MEMO_INK)), switched.memos.single().inks)
+        val mixed = switched.updateMemo(id, true, text = "旧稿新章").updateMemo(id, false, text = "旧稿新章")
+        val restored = parseBook(mixed.json())
+        assertEquals(listOf(MemoInk(0, 2, 1), MemoInk(2, 4, 0)), restored.findMemo(id, true)?.inks)
+        assertEquals(listOf(MemoInk(0, 2, -1), MemoInk(2, 4, 2)), restored.findMemo(id, false)?.inks)
+        assertTrue(restored.updateMemo(id, true, text = "").chapter.memoInks.isEmpty())
+    }
+
+    @Test
+    fun insertionDeletionReplacementAndComposingRespectActualCursor() {
+        val old = TextFieldValue("雨雨", TextRange(1)).withMemoInks(listOf(MemoInk(0, 2, 0)))
+        val inserted = old.typeMemo(TextFieldValue("雨雨雨", TextRange(2)), 2)
+        assertEquals(listOf(MemoInk(0, 1, 0), MemoInk(1, 2, 2), MemoInk(2, 3, 0)), inserted.memoInks())
+        assertEquals(old, inserted.typeMemo(TextFieldValue("雨雨", TextRange(1)), 3))
+        val selected = inserted.copy(selection = TextRange(2, 0))
+        val replacement = selected.typeMemo(TextFieldValue("雨过雨", TextRange(2)), 1)
+        assertEquals(listOf(MemoInk(0, 2, 1), MemoInk(2, 3, 0)), replacement.memoInks())
+        val composing = old.typeMemo(TextFieldValue("雨guo雨", TextRange(4), TextRange(1, 4)), 3)
+        assertEquals(TextRange(1, 4), composing.composition)
+        val committed = composing.typeMemo(TextFieldValue("雨过雨", TextRange(2)), 3)
+        assertEquals(listOf(MemoInk(0, 1, 0), MemoInk(1, 2, 3), MemoInk(2, 3, 0)), committed.memoInks())
+        val emoji = LooseMemo(text = "雨🌧", ink = 2).updateMemo("雨🌈", 1)
+        assertEquals(listOf(MemoInk(0, 1, 2), MemoInk(1, 3, 1)), emoji.inks)
+    }
+
+    @Test
+    fun multilineStyleAndPreviewCheckboxLeaveOriginalRunsInPlace() {
+        val plain = TextFieldValue("晨光\n暮色", TextRange(5, 0))
+            .withMemoInks(listOf(MemoInk(0, 3, 2), MemoInk(3, 5, 0)))
+        val tasks = plain.styleMemo(MemoStyle.Task, 1).toggleMemoTask(0)
+        assertEquals("☑ 晨光\n☐ 暮色", tasks.text)
+        assertEquals(listOf(MemoInk(0, 2, 1), MemoInk(2, 5, 2), MemoInk(5, 7, 1), MemoInk(7, 9, 0)), tasks.memoInks())
+        assertEquals(plain, tasks.styleMemo(MemoStyle.Task, 4))
+        for (scheme in listOf(lightColorScheme(), darkColorScheme())) {
+            val rendered = memoTransformation(scheme, 4, tasks.memoInks(), format = true)
+                .filter(AnnotatedString(tasks.text)).text
+            assertEquals(scheme.memoColor(2), rendered.subSequence(2, 4).spanStyles.last().item.color)
+            assertEquals(scheme.memoColor(0), rendered.subSequence(7, 9).spanStyles.last().item.color)
+        }
+    }
+
     @Test
     fun listEditsPreserveSelectionAndContinueOrExitOnEnter() {
         val plain = TextFieldValue("开篇\n行舟\n上岸\n尾声", TextRange(9, 3))

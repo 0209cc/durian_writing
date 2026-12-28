@@ -153,7 +153,7 @@ fun Review(book: Book, answer: String?, selection: String, save: (Book) -> Unit,
                     } else if (prior != null) {
                         ReadProof(prior.body, prior.label)
                         if (chapter.finalized) Caption("本章已定稿，重新打开修改后才能恢复。")
-                        else if (prior.body == chapter.body) Caption("与当前正文相同。") else Caption("恢复只替换本章正文，当前稿会自动存入版本历史。")
+                        else if (prior.body == chapter.body && prior.marks == chapter.marks) Caption("与当前正文相同。") else Caption("恢复只替换本章正文和标记，当前稿会自动存入版本历史。")
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = PaperSpace.actions,
@@ -161,9 +161,9 @@ fun Review(book: Book, answer: String?, selection: String, save: (Book) -> Unit,
                         ) {
                             TextButton(onClick = { compare = true }) { Text("对照当前稿") }
                             InkButton(
-                                enabled = !chapter.finalized && chapter.body != prior.body,
+                                enabled = !chapter.finalized && (chapter.body != prior.body || chapter.marks != prior.marks),
                                 onClick = {
-                                    update(chapter.replaceDraft(prior.body, "恢复前"))
+                                    update(chapter.snapshot("恢复前").copy(body = prior.body, marks = prior.marks))
                                     close()
                                 },
                             ) {

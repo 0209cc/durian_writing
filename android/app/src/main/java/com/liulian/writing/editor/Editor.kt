@@ -8,6 +8,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -50,6 +55,7 @@ internal enum class EditorPanel {
     Quick,
     Blueprint,
     Clues,
+    NewClue,
     Preview,
     Shortcuts,
     EditShortcut,
@@ -113,7 +119,7 @@ internal fun Editor(
         val faces = rememberFaces(names.portraits)
         key(chapter.id) {
             val buffer = rememberChapterBuffer(book.id, chapter)
-            SideEffect { buffer.sync(chapter.body) }
+            SideEffect { buffer.sync(chapter.body, chapter.marks) }
             val requester = remember { FocusRequester() }
             var titleFocused by remember { mutableStateOf(false) }
             var slipFocused by remember { mutableStateOf(false) }
@@ -127,9 +133,10 @@ internal fun Editor(
             if (panel == EditorPanel.Memo) {
                 MemoPage(chapter.id, chapter.memoTitle, chapter.memo, chapter.title,
                     { title -> session.update(chapter.id) { it.copy(memoTitle = title) } },
-                    { text -> session.update(chapter.id) { it.copy(memo = text) } }, close,
+                    { text, inks -> session.update(chapter.id) { it.copy(memo = text, memoInks = inks) } }, close,
                     inkIndex = chapter.memoInk,
-                    setInk = { ink -> session.update(chapter.id) { it.copy(memoInk = ink) } },
+                    inks = chapter.memoInks,
+                    setInk = { ink -> session.update(chapter.id) { it.updateMemo(ink = ink) } },
                 )
             } else {
             val searching = panel == EditorPanel.Find
@@ -156,10 +163,10 @@ internal fun Editor(
             // 切换章节后忽略旧输入框迟到的消息
             fun commit(change: () -> Unit) {
                 val current = session.chapter
-                if (current.finalized || current.id != chapter.id || current.body != buffer.value.text) return
+                if (current.finalized || current.id != chapter.id || current.body != buffer.value.text || current.marks != buffer.marks) return
                 change()
-                if (current.body != buffer.value.text) {
-                    session.update(chapter.id) { it.copy(body = buffer.value.text) }
+                if (current.body != buffer.value.text || current.marks != buffer.marks) {
+                    session.update(chapter.id) { it.copy(body = buffer.value.text, marks = buffer.marks) }
                 }
             }
             val revise: (TextFieldValue) -> Unit = { next ->
@@ -179,7 +186,7 @@ internal fun Editor(
                         before.text.isBlank() -> "写下正文后即可排版"
                         before.text == after.text -> "本章已按此格式排版"
                         else -> {
-                            revise(after)
+                            commit { buffer.edit(after, nextMarks = buffer.marks.afterFormat(before.text, after.text)) }
                             "排版完成，可撤销"
                         }
                     }
@@ -191,8 +198,8 @@ internal fun Editor(
             val rendered = remember(bodyText, names, faces, input.indent) {
                 names.render(bodyText, faces.keys, bodyText.manuscriptText(input.indent))
             }
-            val marked = remember(rendered, input.linePercent, input.paragraphPercent) {
-                rendered.copy(display = rendered.display.withParagraphSpacing(input))
+            val marked = remember(rendered, input.linePercent, input.paragraphPercent, buffer.marks, darkPaper) {
+                rendered.copy(display = rendered.display.withParagraphSpacing(input)).styled(buffer.marks, darkPaper)
             }
             val fieldLayout = remember { mutableStateOf<TextLayoutResult?>(null) }
             val bodyScroll = rememberScrollState()
@@ -299,6 +306,32 @@ internal fun Editor(
                     }
                 }
             }
+            fun selectionAction(action: String) {
+                val value = buffer.value
+                val range = value.selection
+                if (range.collapsed || session.chapter.id != chapter.id || session.chapter.body != value.text) return
+                fun replace(piece: String) = revise(TextFieldValue(value.text.replaceRange(range.min, range.max, piece), TextRange(range.min + piece.length)))
+                when (action) {
+                    "selectAll" -> revise(value.copy(selection = TextRange(0, value.text.length), composition = null))
+                    "copy", "cut" -> {
+                        val message = if (action == "cut") "已剪切选段" else "已复制选段"
+                        context.copyPlainText(value.text.substring(range.min, range.max), message) {
+                            if (it == message) {
+                                if (action == "cut") replace("")
+                                else revise(value.copy(selection = TextRange(range.max)))
+                            }
+                            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    "paste" -> {
+                        val clip = runCatching { context.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.text?.toString() }.getOrNull()
+                        if (!clip.isNullOrEmpty()) replace(clip)
+                        else Toast.makeText(context, "剪贴板没有可粘贴的文字", Toast.LENGTH_SHORT).show()
+                    }
+                    "clue" -> open(EditorPanel.NewClue)
+                    "clear" -> commit { buffer.style(null) }
+                }
+            }
             BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 val pageWidth = maxWidth
                 val pageHeight = maxHeight
@@ -381,6 +414,7 @@ internal fun Editor(
                                 lineHeightStyle = manuscriptLineStyle,
                             )
                         var bodyFocused by remember { mutableStateOf(false) }
+                        var origin by remember { mutableStateOf(Offset.Zero) }
                         val below = (bodyScroll.viewportSize * (input.belowPercent / 100f)).roundToInt()
                         val tail = with(LocalDensity.current) { below.toDp() }
                         FollowCaret(
@@ -414,6 +448,8 @@ internal fun Editor(
                                         .fillMaxWidth(input.widthPercent / 100f)
                                         .focusRequester(requester)
                                         .onFocusChanged { bodyFocused = it.isFocused }
+                                        .filterTextContextMenuComponents { buffer.value.selection.collapsed }
+                                        .onGloballyPositioned { origin = it.positionInRoot() }
                                         .heightIn(min = with(LocalDensity.current) {
                                             (bodyScroll.viewportSize - headerHeight).coerceAtLeast(0).toDp()
                                         })
@@ -437,6 +473,18 @@ internal fun Editor(
                                 },
                             )
                         }
+                        if (bodyFocused && !selected.collapsed && panel == null) {
+                            BackHandler { revise(buffer.value.copy(selection = TextRange(selected.end))) }
+                            val layout = fieldLayout.value
+                            val anchor = if (layout == null || layout.layoutInput.text.text != marked.display.text.text) null else {
+                                val offsets = marked.display.offsetMapping
+                                val a = layout.getCursorRect(offsets.originalToTransformed(selected.min))
+                                val b = layout.getCursorRect(offsets.originalToTransformed(selected.max))
+                                Rect(minOf(a.left, b.left), a.top, maxOf(a.right, b.right), b.bottom).translate(origin)
+                            }
+                            SelectionMenu(buffer.value, anchor, buffer.marks.activeMark(selected), ::selectionAction,
+                                { style -> commit { buffer.style(style) } }, readOnly = chapter.finalized)
+                        }
                     }
                     if (searching) {
                         EditorFind(
@@ -448,7 +496,7 @@ internal fun Editor(
                                 // 选中当前结果会让正文滚到对应位置又不会抢走键盘焦点
                                 if (range != null) revise(buffer.value.copy(selection = range, composition = null))
                             },
-                            revise = revise,
+                            revise = { next, marks -> commit { buffer.edit(next, nextMarks = marks) } },
                             close = back,
                         )
                     } else if (slipFocused || (titleFocused && !chapter.finalized)) {
@@ -495,6 +543,18 @@ internal fun Editor(
             }
             fun toolValue() = buffer.value.copy(selection = TextRange(selectionStart, selectionEnd), composition = null)
             when (panel) {
+                EditorPanel.NewClue -> {
+                    val entry = remember {
+                        val value = toolValue()
+                        ThreadNote(value.text.substring(value.selection.min, value.selection.max), chapterId = chapter.id)
+                    }
+                    ThreadEditor(book, StoryView(book), entry, false, close) { note ->
+                        val current = session.book
+                        onBook(current.copy(story = current.story.copy(threads = current.story.threads + note)))
+                        close()
+                        Toast.makeText(context, "已加入本章伏笔", Toast.LENGTH_SHORT).show()
+                    }
+                }
                 EditorPanel.Workspace ->
                     DeskConfig(desk, close) {
                         desk = it
@@ -616,7 +676,8 @@ internal fun Editor(
                         input,
                         chapter.finalized,
                         {
-                            revise(toolValue().formattedChapter(input))
+                            val after = toolValue().formattedChapter(input)
+                            commit { buffer.edit(after, nextMarks = buffer.marks.afterFormat(buffer.value.text, after.text)) }
                             close()
                         },
                         open,

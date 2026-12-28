@@ -25,7 +25,10 @@ internal suspend fun Book.findInChapters(query: String): List<ChapterHit> = buil
     }
 }
 
-internal data class DraftChange(val before: String, val after: String, val first: Int)
+internal data class DraftChange(
+    val before: String, val after: String, val first: Int,
+    val beforeMarks: List<TextMark> = emptyList(), val afterMarks: List<TextMark> = emptyList(),
+)
 
 internal data class DraftBatch(val changes: Map<String, DraftChange>) {
     val chars = changes.values.sumOf { it.before.length.toLong() + it.after.length }
@@ -40,9 +43,11 @@ internal data class DraftBatch(val changes: Map<String, DraftChange>) {
                 val patch = changes[chapter.id] ?: return@map chapter
                 val source = if (forward) patch.before else patch.after
                 if (chapter.finalized || chapter.body != source) return null
+                if (chapter.marks != (if (forward) patch.beforeMarks else patch.afterMarks)) return null
                 applied++
                 val base = if (backup) chapter.snapshot("批量替换前") else chapter
-                base.copy(body = if (forward) patch.after else patch.before, modified = now)
+                base.copy(body = if (forward) patch.after else patch.before, modified = now,
+                    marks = if (forward) patch.afterMarks else patch.beforeMarks)
             }
         return if (applied == 0 || applied != changes.size) null else book.copy(chapters = chapters)
     }
@@ -59,7 +64,10 @@ internal suspend fun List<ChapterHit>.replacementPlan(query: String, replacement
             coroutineContext.ensureActive()
             val ch = hit.chapter
             if (ch.finalized || !ch.body.startsWith(query, hit.first)) return null
-            put(ch.id, DraftChange(ch.body, ch.body.replace(query, replacement), hit.first))
+            val after = ch.body.replace(query, replacement)
+            val marks = if (ch.marks.isEmpty()) ch.marks else
+                ch.marks.afterReplace(ch.body.editorMatches(query), query.length, replacement.length)
+            put(ch.id, DraftChange(ch.body, after, hit.first, ch.marks, marks))
         }
     }
     return if (changes.isEmpty()) null else DraftBatch(changes)

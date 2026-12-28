@@ -5,7 +5,13 @@ import androidx.compose.ui.text.input.TextFieldValue
 
 internal const val DEFAULT_MEMO_INK = -1
 
-data class LooseMemo(val id: String = uid(), val title: String = "", val text: String = "", val ink: Int = DEFAULT_MEMO_INK)
+data class LooseMemo(
+    val id: String = uid(),
+    val title: String = "",
+    val text: String = "",
+    val ink: Int = DEFAULT_MEMO_INK,
+    val inks: List<MemoInk> = emptyList(),
+)
 
 // 章节便签直接读写章节本身以免在素材库里留下另一份旧稿
 internal fun Book.updateMemo(
@@ -14,21 +20,32 @@ internal fun Book.updateMemo(
     title: String? = null,
     text: String? = null,
     ink: Int? = null,
+    inks: List<MemoInk>? = null,
 ): Book =
     if (chapter)
         copy(
             chapters =
-                chapters.map {
-                    if (it.id == id)
-                        it.copy(memoTitle = title ?: it.memoTitle, memo = text ?: it.memo, memoInk = ink ?: it.memoInk)
-                    else it
+                chapters.map { ch ->
+                    if (ch.id != id) return@map ch
+                    val next = if (title == null) ch else ch.copy(memoTitle = title)
+                    when {
+                        inks != null -> next.copy(memo = text ?: ch.memo, memoInk = ink ?: ch.memoInk, memoInks = inks)
+                        text == null && ink == null -> next
+                        else -> next.updateMemo(text ?: ch.memo, ink ?: ch.memoInk)
+                    }
                 }
         )
     else
         copy(
             memos =
-                memos.map {
-                    if (it.id == id) it.copy(title = title ?: it.title, text = text ?: it.text, ink = ink ?: it.ink) else it
+                memos.map { note ->
+                    if (note.id != id) return@map note
+                    val next = if (title == null) note else note.copy(title = title)
+                    when {
+                        inks != null -> next.copy(text = text ?: note.text, ink = ink ?: note.ink, inks = inks)
+                        text == null && ink == null -> next
+                        else -> next.updateMemo(text ?: note.text, ink ?: note.ink)
+                    }
                 }
         )
 
@@ -65,7 +82,8 @@ private fun String.lineStart(pos: Int) = lastIndexOf('\n', pos - 1) + 1
 private fun String.lineEnd(pos: Int) = indexOf('\n', pos).let { if (it < 0) length else it }
 
 // 选择多行时保留原来的选择方向和文字范围
-internal fun TextFieldValue.styleMemo(style: MemoStyle): TextFieldValue {
+internal fun TextFieldValue.styleMemo(style: MemoStyle, ink: Int = DEFAULT_MEMO_INK): TextFieldValue {
+    val edits = memoInks().takeIf { it.isNotEmpty() || text.isEmpty() }?.let { MemoEdits(it, ink) }
     val start = text.lineStart(selection.min)
     val end = text.lineEnd(if (selection.collapsed) selection.max else selection.max - 1)
     val lines = text.substring(start, end).split('\n')
@@ -89,13 +107,15 @@ internal fun TextFieldValue.styleMemo(style: MemoStyle): TextFieldValue {
         fun map(pos: Int) = result.length + mark.length + (pos - oldAt - old.length).coerceAtLeast(0)
         if (selection.start in oldAt..oldAt + line.length) left = map(selection.start)
         if (selection.end in oldAt..oldAt + line.length) right = map(selection.end)
+        if (old != mark) edits?.replace(oldAt, oldAt + old.length, mark.length)
         result.append(mark).append(line.drop(old.length))
         oldAt += line.length + 1
     }
     if (selection.start > end) left += result.length - end
     if (selection.end > end) right += result.length - end
     result.append(text.substring(end))
-    return TextFieldValue(result.toString(), TextRange(left, right))
+    val next = TextFieldValue(result.toString(), TextRange(left, right))
+    return if (edits == null) next else next.withMemoInks(edits.finish())
 }
 
 internal fun TextFieldValue.continueMemo(next: TextFieldValue): TextFieldValue {
@@ -132,5 +152,5 @@ internal fun TextFieldValue.toggleMemoTask(at: Int): TextFieldValue {
             '☑' -> "☐"
             else -> return this
         }
-    return TextFieldValue(text.replaceRange(at, at + 1, replacement), selection)
+    return TextFieldValue(text.replaceRange(at, at + 1, replacement), selection).withMemoInks(memoInks())
 }

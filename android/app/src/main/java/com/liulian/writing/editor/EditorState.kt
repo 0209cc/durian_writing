@@ -46,7 +46,7 @@ internal class EditorSession(var book: Book, var publish: (Book) -> Unit) {
         } else {
             if (chapter.finalized) return false
             buffer.step(forward)
-            update(id) { it.copy(body = buffer.value.text) }
+            update(id) { it.copy(body = buffer.value.text, marks = buffer.marks) }
         }
         return true
     }
@@ -113,7 +113,9 @@ internal class EditorBuffer(body: String, selection: TextRange = TextRange.Zero)
     var value by mutableStateOf(TextFieldValue(body, selection))
         private set
 
-    private data class Entry(val field: TextFieldValue, val batch: DraftBatch?)
+    var marks by mutableStateOf(emptyList<TextMark>())
+        private set
+    private data class Entry(val field: TextFieldValue, val batch: DraftBatch?, val marks: List<TextMark>)
 
     private val undo = mutableStateListOf<Entry>()
     private val redo = mutableStateListOf<Entry>()
@@ -126,8 +128,22 @@ internal class EditorBuffer(body: String, selection: TextRange = TextRange.Zero)
     private var lastInput = 0L
     private var lastDirection = 0
 
-    fun sync(body: String) {
-        if (body == value.text) {
+    fun endTyping() {
+        lastDirection = 0
+        lastInput = 0L
+    }
+
+    fun style(style: TextMark?) {
+        val next = marks.restyle(value.selection, style)
+        if (next == marks) return
+        push(undo)
+        redo.clear()
+        marks = next
+        endTyping()
+    }
+
+    fun sync(body: String, spans: List<TextMark> = emptyList()) {
+        if (body == value.text && spans == marks) {
             val max = body.length
             val safe = value.selection.start.coerceIn(0, max)..value.selection.end.coerceIn(0, max)
             if (safe.first != value.selection.start || safe.last != value.selection.end) {
@@ -141,6 +157,7 @@ internal class EditorBuffer(body: String, selection: TextRange = TextRange.Zero)
                 body,
                 TextRange(value.selection.start.coerceIn(0, max), value.selection.end.coerceIn(0, max)),
             )
+        marks = spans
         undo.clear()
         redo.clear()
         lastDirection = 0
@@ -151,13 +168,16 @@ internal class EditorBuffer(body: String, selection: TextRange = TextRange.Zero)
     fun recordBatch(batch: DraftBatch, id: String) {
         push(undo, batch)
         redo.clear()
-        batch.changes[id]?.let { value = TextFieldValue(it.after, TextRange(it.first)) }
+        batch.changes[id]?.let {
+            marks = it.afterMarks
+            value = TextFieldValue(it.after, TextRange(it.first))
+        }
         lastDirection = 0
         lastInput = 0L
     }
 
     private fun push(stack: MutableList<Entry>, batch: DraftBatch? = null) {
-        stack.add(Entry(value.copy(composition = null), batch))
+        stack.add(Entry(value.copy(composition = null), batch, marks))
         var chars = 0L
         for (i in stack.indices.reversed()) {
             chars += stack[i].batch?.chars ?: stack[i].field.text.length.toLong()
@@ -168,7 +188,7 @@ internal class EditorBuffer(body: String, selection: TextRange = TextRange.Zero)
         }
     }
 
-    fun edit(next: TextFieldValue, typing: Boolean = false) {
+    fun edit(next: TextFieldValue, typing: Boolean = false, nextMarks: List<TextMark>? = null) {
         val old = value
         if (next.text != old.text) {
             val now = SystemClock.uptimeMillis()
@@ -185,6 +205,7 @@ internal class EditorBuffer(body: String, selection: TextRange = TextRange.Zero)
                 push(undo)
             }
             redo.clear()
+            marks = nextMarks ?: marks.afterEdit(old.text, next.text, old.selection)
             lastInput = if (typing) now else 0L
             lastDirection = direction
         } else if (next.selection != old.selection) {
@@ -208,6 +229,7 @@ internal class EditorBuffer(body: String, selection: TextRange = TextRange.Zero)
         val entry = from.removeAt(from.lastIndex)
         push(if (forward) undo else redo, entry.batch)
         value = entry.field
+        marks = entry.marks
         lastDirection = 0
         lastInput = 0L
     }

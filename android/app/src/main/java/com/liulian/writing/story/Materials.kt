@@ -29,11 +29,13 @@ private data class MaterialEntry(
 
 private val materialTypes = listOf("全部类型", "文字", "图片", "灵感便签", "参考小说")
 
-internal data class MaterialMemo(val id: String, val title: String, val text: String, val ink: Int, val chapter: String?)
+internal data class MaterialMemo(
+    val id: String, val title: String, val text: String, val ink: Int, val chapter: String?, val inks: List<MemoInk>,
+)
 
 internal fun Book.findMemo(id: String, linked: Boolean): MaterialMemo? =
-    if (linked) chapters.firstOrNull { it.id == id }?.let { MaterialMemo(id, it.memoTitle, it.memo, it.memoInk, it.title) }
-    else memos.firstOrNull { it.id == id }?.let { MaterialMemo(id, it.title, it.text, it.ink, null) }
+    if (linked) chapters.firstOrNull { it.id == id }?.let { MaterialMemo(id, it.memoTitle, it.memo, it.memoInk, it.title, it.memoInks) }
+    else memos.firstOrNull { it.id == id }?.let { MaterialMemo(id, it.title, it.text, it.ink, null, it.inks) }
 
 @Composable
 internal fun Materials(
@@ -57,14 +59,15 @@ internal fun Materials(
     }
     if (memo != null) {
         val linked = memo.chapter != null
-        fun update(title: String? = null, text: String? = null, ink: Int? = null) {
-            if (vm.book.id == book.id) vm.edit(vm.book.updateMemo(memo.id, linked, title, text, ink))
+        fun update(title: String? = null, text: String? = null, ink: Int? = null, inks: List<MemoInk>? = null) {
+            if (vm.book.id == book.id) vm.edit(vm.book.updateMemo(memo.id, linked, title, text, ink, inks))
         }
         val closeMemo = { selectMemo(null, false) }
         MemoPage(
             memo.id, memo.title, memo.text, memo.chapter,
-            { update(title = it) }, { update(text = it) }, closeMemo,
+            { update(title = it) }, { text, inks -> update(text = text, inks = inks) }, closeMemo,
             inkIndex = memo.ink,
+            inks = memo.inks,
             setInk = { update(ink = it) },
             remove = {
                 if (linked) update("", "", DEFAULT_MEMO_INK)

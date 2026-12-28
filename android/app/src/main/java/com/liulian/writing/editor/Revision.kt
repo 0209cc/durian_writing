@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 // 快照只存正文以免把整章的修改历史反复套进去
-data class Manuscript(val label: String, val body: String, val time: Long = System.currentTimeMillis())
+data class Manuscript(val label: String, val body: String, val time: Long = System.currentTimeMillis(), val marks: List<TextMark> = emptyList())
 
 data class MarginNote(val quote: String, val request: String, val resolved: Boolean = false)
 
@@ -16,7 +16,7 @@ fun Revision.json(): JSONObject =
             "versions",
             JSONArray().also { rows ->
                 versions.forEach {
-                    rows.put(JSONObject().put("label", it.label).put("body", it.body).put("time", it.time))
+                    rows.put(JSONObject().put("label", it.label).put("body", it.body).put("time", it.time).apply { putMarks(it.marks) })
                 }
             },
         )
@@ -37,7 +37,7 @@ fun parseRevision(o: JSONObject?): Revision {
         return List(array.length()) { array.getJSONObject(it) }
     }
     return Revision(
-        rows("versions").map { Manuscript(it.getString("label"), it.getString("body"), it.optLong("time")) },
+        rows("versions").map { Manuscript(it.getString("label"), it.getString("body"), it.optLong("time"), it.readMarks(it.getString("body"))) },
         rows("notes").map { MarginNote(it.getString("quote"), it.getString("request"), it.optBoolean("resolved")) },
     )
 }
@@ -45,11 +45,11 @@ fun parseRevision(o: JSONObject?): Revision {
 fun Chapter.snapshot(label: String): Chapter =
     copy(
         revision =
-            revision.copy(versions = listOf(Manuscript(label.trim().ifBlank { "手动保存" }, body)) + revision.versions)
+            revision.copy(versions = listOf(Manuscript(label.trim().ifBlank { "手动保存" }, body, marks = marks)) + revision.versions)
     )
 
 internal fun Chapter.replaceDraft(text: String, backup: String): Chapter =
-    if (finalized || body == text) this else snapshot(backup).copy(body = text)
+    if (finalized || body == text) this else snapshot(backup).copy(body = text, marks = marks.afterEdit(body, text))
 
 fun Chapter.annotationPrompt(): String =
     revision.notes
