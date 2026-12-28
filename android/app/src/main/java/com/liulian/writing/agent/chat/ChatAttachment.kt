@@ -124,7 +124,7 @@ private fun FileLabel(file: ChatFile, modifier: Modifier) {
     }
 }
 
-private fun ChatFile.cardDetails(): String {
+internal fun ChatFile.cardDetails(): String {
     val extension = name.substringAfterLast('.', "")
     val type = when {
         extension.length in 1..8 && extension.all { it.isLetterOrDigit() } -> extension.uppercase()
