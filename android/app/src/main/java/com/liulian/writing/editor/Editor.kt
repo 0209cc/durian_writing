@@ -77,6 +77,7 @@ internal fun Editor(
     onExport: () -> Unit,
     writingLog: WritingLog,
     daily: Map<String, Long>,
+    sharedInput: WritingInputStore? = null,
     chapters: () -> Unit,
 ) =
     key(book.id) {
@@ -87,8 +88,8 @@ internal fun Editor(
         val shortcutStore = remember(context) { ShortcutStore(context) }
         val deskStore = remember(context) { DeskStore(context) }
         val pins = remember(context) { SlipPins(context) }
-        val inputStore = remember(context) { WritingInputStore(context) }
-        var savedInput by remember(inputStore) { mutableStateOf(inputStore.read()) }
+        val inputStore = sharedInput ?: remember(context) { WritingInputStore(context) }
+        val savedInput = inputStore.value
         var desk by remember { mutableStateOf(deskStore.read()) }
         var shortcuts by remember { mutableStateOf(shortcutStore.read()) }
         var editingShortcut by rememberSaveable { mutableStateOf<String?>(null) }
@@ -519,7 +520,6 @@ internal fun Editor(
                     WritingInputPanel(
                         input,
                         {
-                            savedInput = it
                             inputStore.write(it)
                         },
                         close,
@@ -529,7 +529,6 @@ internal fun Editor(
                         savedInput,
                         preview = { previewInput = it },
                         change = {
-                            savedInput = it
                             inputStore.write(it)
                         },
                         close = close,

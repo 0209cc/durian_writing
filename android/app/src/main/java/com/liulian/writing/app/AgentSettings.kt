@@ -80,7 +80,7 @@ internal fun WorkspaceOptions(vm: Notebook, close: () -> Unit) {
         onDismissRequest = { confirm = false },
         icon = { Icon(InkIcon.ShieldCheck, null) },
         title = { Text("允许完整修改？") },
-        text = { Text("这部作品的智能体可直接写入正文和资料，不再逐次询问。正文有旧稿可恢复，摘要与规划会被覆盖。仅在信任模型和资料时开启。联网与外部工具仍需确认。") },
+        text = { Text("本书智能体可在后台直接修改未定稿正文、章纲、便签与素材，也能调整全局外观、排版和环境音。正文有旧稿可恢复，其他项目可能被覆盖。仅在信任模型和资料时开启。联网与外部工具仍需确认。") },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
         confirmButton = { InkButton({ confirm = false; save() }) { Text("允许修改") } },
     )

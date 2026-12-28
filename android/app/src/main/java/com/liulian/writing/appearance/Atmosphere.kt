@@ -179,10 +179,12 @@ internal fun writingTypeface(): android.graphics.Typeface? {
 }
 
 @Composable
-internal fun WritingAtmosphere(content: @Composable () -> Unit) {
-    val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    val store = remember(context, scope) { AtmosphereStore(context, scope) }
+internal fun WritingAtmosphere(external: AtmosphereStore? = null, content: @Composable () -> Unit) {
+    val store = external ?: run {
+        val context = LocalContext.current.applicationContext
+        val scope = rememberCoroutineScope()
+        remember(context, scope) { AtmosphereStore(context, scope) }
+    }
     AmbientPlayback(store)
     CompositionLocalProvider(LocalAtmosphere provides store, LocalWritingFont provides store.family, content = content)
 }

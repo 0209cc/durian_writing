@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,7 +60,9 @@ internal data class WritingInput(
 }
 
 internal class WritingInputStore(context: Context) {
-    private val prefs = context.getSharedPreferences("editor-input", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences("editor-input", Context.MODE_PRIVATE)
+    var value by mutableStateOf(read())
+        private set
 
     fun read(): WritingInput {
         val saved = prefs.all
@@ -83,21 +88,24 @@ internal class WritingInputStore(context: Context) {
         )
     }
 
-    fun write(input: WritingInput) = prefs.edit {
-        putBoolean("double-break", input.doubleBreak)
-        putBoolean("dialogue", input.dialogue)
-        putBoolean("comma", input.comma)
-        putBoolean("period", input.period)
-        putBoolean("exit-pair", input.exitPair)
-        putBoolean("complete-pair", input.complete)
-        putBoolean("indent", input.indent)
-        putString("space-rule", input.spaceRule.name)
-        putString("erase-rule", input.eraseRule.name)
-        putInt("line-percent", input.linePercent)
-        putInt("paragraph-percent", input.paragraphPercent)
-        putInt("width-percent", input.widthPercent)
-        putInt("top-dp", input.topDp)
-        putInt("below-percent", input.belowPercent)
+    fun write(input: WritingInput) {
+        prefs.edit {
+            putBoolean("double-break", input.doubleBreak)
+            putBoolean("dialogue", input.dialogue)
+            putBoolean("comma", input.comma)
+            putBoolean("period", input.period)
+            putBoolean("exit-pair", input.exitPair)
+            putBoolean("complete-pair", input.complete)
+            putBoolean("indent", input.indent)
+            putString("space-rule", input.spaceRule.name)
+            putString("erase-rule", input.eraseRule.name)
+            putInt("line-percent", input.linePercent)
+            putInt("paragraph-percent", input.paragraphPercent)
+            putInt("width-percent", input.widthPercent)
+            putInt("top-dp", input.topDp)
+            putInt("below-percent", input.belowPercent)
+        }
+        value = input
     }
 }
 

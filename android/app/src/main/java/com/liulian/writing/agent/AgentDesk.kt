@@ -102,22 +102,18 @@ internal fun JSONObject.savedAgents(fresh: Boolean): List<AgentThread> {
 }
 
 internal val agentDefinitions
-    get() =
-        listOf(
-            taskDefinition,
-            descriptor(
-                "mcp_subagent",
-                "确有分工需要时，委派只读子代理，等待并返回独立回答。每轮至多3个，额外模型请求需作者确认。name 为分工名称，prompt 含任务和必要材料，最多6000字，不会自动读取原稿。",
-                "name",
-                "prompt",
-            ),
-            descriptor(
-                "mcp_write_book",
-                "仅作者要求实际写入时提交预览，由作者确认。mode 选 追加正文、新建章节、保存摘要、加入资料、保存设定、保存架构、保存蓝图；text 为要写入的纯文本，每轮一次。",
-                "mode",
-                "text",
-            ),
-        )
+    get() = agentDefinitionsFor(DraftAccess.Full)
+
+internal fun agentDefinitionsFor(access: DraftAccess) =
+    listOf(
+        taskDefinition,
+        descriptor(
+            "mcp_subagent",
+            "确有分工需要时，委派只读子代理，等待并返回独立回答。每轮至多3个，额外模型请求需作者确认。name 为分工名称，prompt 含任务和必要材料，最多6000字，不会自动读取原稿。",
+            "name",
+            "prompt",
+        ),
+    ) + bookDefinitions(access)
 
 /** 每轮对话重新创建并在主线程按当前归属查找作品而不用旧副本 */
 internal class AgentDesk(
@@ -130,13 +126,22 @@ internal class AgentDesk(
     private val delegate: suspend (AgentThread) -> String,
 ) {
     private var delegates = 0
-    private var wrote = false
     private var denied = false
+    private var expected = snapshot
+    // 新建章节会切到书尾，但不能因此把发送时未授权的后文资料一并开放。
+    private val visible = snapshot.chapters.take(snapshot.current + 1).mapTo(hashSetOf()) { it.id }
+    private val writes = mutableSetOf<List<String?>>()
+
+    // 保存后统计会更新时间，后台还可能补齐记忆；两者均不属于要覆盖的书稿。
+    private fun Book.matchesDraft() =
+        current == expected.current && title == expected.title &&
+            chapter.copy(memory = expected.chapter.memory, modified = expected.chapter.modified) == expected.chapter &&
+            notes == expected.notes && story == expected.story && cards == expected.cards && memos == expected.memos &&
+            chapters.size == expected.chapters.size && chapters.indices.all { chapters[it].id == expected.chapters[it].id }
 
     suspend fun invoke(name: String, args: JSONObject, confirm: suspend (McpApproval) -> Boolean): String {
         fun error(text: String) = JSONObject().put("error", text).toString()
         fun ok(text: String) = JSONObject().put("result", text).toString()
-        fun matches() = current().sameChat(snapshot) && current().chapter == snapshot.chapter
         suspend fun allow(title: String, text: String, hint: String): Boolean {
             denied = !confirm(McpApproval("榴莲写作 · 智能体", title, text, hint))
             currentCoroutineContext().ensureActive()
@@ -172,38 +177,36 @@ internal class AgentDesk(
                 error("子代理未完成，不得声称已完成。")
             }
         }
-        if (access == DraftAccess.Read) return error("当前工作区为只读。")
-        if (name != "mcp_write_book" || wrote) return error("本轮不可再写入。")
-        if (!matches()) return stale
-        val mode = args.getString("mode")
-        val text = args.getString("text").trim()
-        if (
-            mode !in setOf("替换正文", "追加正文", "新建章节", "保存摘要", "加入资料", "保存设定", "保存架构", "保存蓝图") ||
-                text.length !in 1..60000 ||
-                '\u0000' in text
-        )
-            return error("写入目标或文字无效。")
         val before = current()
-        val bodyEdit = mode == "追加正文" || mode == "替换正文"
-        if (bodyEdit && before.chapter.finalized) return error("本章已定稿，不能修改正文。")
-        if (mode == "替换正文" && access != DraftAccess.Full) return error("替换正文需要完整修改权限。")
-        val target = if (mode == "新建章节") before.nextChapterTitle() else before.chapter.title
-        val title = "$mode · 《${before.title.take(60)}》 · ${target.take(60)}"
-        if (access != DraftAccess.Full && !allow(title, text, if (mode.startsWith("保存")) "将替换该项原有内容，请核对后确认。" else "将以下文字写入作品，确认后立即生效。"))
-            return refused
+        if (!before.sameChat(snapshot) || before.trash || before.chapter.id != expected.chapter.id) return stale
+        val edit = try {
+            if (name == "mcp_read_book")
+                return JSONObject().put("result", before.readBookPart(args, visible)).toString()
+            if (access == DraftAccess.Read) return error("当前工作区为只读。")
+            if (!before.matchesDraft()) return stale
+            when (name) {
+                "mcp_write_book" -> before.prepareBookEdit(args, access)
+                "mcp_write_material" -> before.prepareMaterialEdit(args, visible)
+                else -> return error("未授权的工具。")
+            }
+        } catch (e: IllegalArgumentException) {
+            return error(e.message ?: "参数无效。")
+        }
+        if (edit.next == before) return error("内容没有变化。")
+        val key = listOf(edit.action, args.optString("id"), args.optString("title"), args.optString("oldText"), edit.text)
+        if (key in writes) return error("本轮已写入相同内容，请勿重复。")
+        val title = "${edit.action} · 《${before.title.take(60)}》 · ${edit.target.take(60)}"
+        val hint = if (edit.action.startsWith("保存") || edit.action.startsWith("修改"))
+            "将替换该项原有内容，请核对后确认。" else "将以下文字写入作品，确认后立即生效。"
+        if (access == DraftAccess.Ask && !allow(title, edit.text, hint)) return refused
         if (current() != before) return stale
-        val receipt = "已写入 · $title · ${text.length} 字"
+        val receipt = "已写入 · ${edit.action} · ${edit.target.take(36)}"
         currentCoroutineContext().ensureActive()
-        val next = if (bodyEdit && access == DraftAccess.Full) {
-            val body = if (mode == "替换正文") text else before.applyAnswer(text, mode).chapter.body
-            if (body == before.chapter.body) return error("正文没有变化。")
-            before.copy(chapters = before.chapters.mapIndexed { index, chapter ->
-                if (index == before.current) chapter.replaceDraft(body, "智能体修改前") else chapter
-            })
-        } else before.applyAnswer(text, mode)
-        write(next, receipt)
-        wrote = true
-        return ok(receipt + "。本轮查阅工具仍为写入前快照。")
+        write(edit.next, receipt)
+        expected = edit.next
+        visible += expected.chapter.id
+        writes += key
+        return ok(receipt + (edit.id?.let { " · id=$it" } ?: ""))
     }
 }
 

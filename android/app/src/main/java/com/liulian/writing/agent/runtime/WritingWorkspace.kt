@@ -7,9 +7,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal enum class DraftAccess(val label: String, val hint: String) {
-    Read("只读", "只读稿、提建议，不让智能体写入作品或调整书架。"),
-    Ask("逐次确认", "每次写入前预览，由你决定是否采纳。"),
-    Full("完整修改", "允许直接追加、替换当前未定稿正文、新建章节及更新资料和规划。修改正文前自动留存旧稿。"),
+    Read("只读", "只读稿、提建议，不写入作品或更改设置。"),
+    Ask("逐次确认", "追加正文、修改素材和设置前先确认。替换正文需完整修改权限。"),
+    Full("完整修改", "可直接改未定稿正文、素材、章纲与便签，或调整全局外观、排版及环境音。修改正文前保留旧稿。"),
 }
 
 internal data class DeskOptions(
@@ -26,7 +26,7 @@ internal data class SearchService(val url: String = "", val token: String = "") 
 /** 授权只保存在本机，不随书稿导入或导出。服务与凭据一起存放，切换地址不能沿用旧密钥。 */
 internal class WritingWorkspace(context: Context) {
     val output = WorkspaceOutput(context.applicationContext)
-    private val prefs = context.getSharedPreferences("writing-workspace", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences("writing-workspace", Context.MODE_PRIVATE)
     private val credentials = Vault(context, search = true)
     private var revision by mutableIntStateOf(0)
     var haptics by mutableStateOf(prefs.getBoolean("haptics", true))
