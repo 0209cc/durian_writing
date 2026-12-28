@@ -17,7 +17,7 @@ android {
         applicationId = 'com.liulian.writing'
         minSdk = 26
         targetSdk = 36
-        versionCode = 50
+        versionCode = 52
         versionName = '1.0.0'
         buildConfigField 'long', 'HARNESS_BYTES', "${harnessBytes + bridgeBytes}L"
         buildConfigField 'long', 'EMBEDDED_BYTES', "${new File(runtimeAssets, 'agent.js').length()}L"
