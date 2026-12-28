@@ -14,112 +14,8 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "android"
 OUT = ROOT / "artifacts"
-APK = "durian_writing-1.0.0-debug.apk"
-SOURCE = "durian_writing-Android-1.0.0-source.zip"
-SHOTS = (
-    "editor",
-    "editor-plan",
-    "editor-resume",
-    "book-bin",
-    "book-bin-night",
-    "knowledge",
-    "setting",
-    "blueprint",
-    "agent-tag",
-    "characters",
-    "character-form",
-    "character-list",
-    "shelf-actions",
-    "workshop",
-    "workshop-arts",
-    "chat",
-    "parchment",
-    "parchment-night",
-    "writing-skill",
-    "skill-summary",
-    "editor-actions",
-    "rich",
-    "usage",
-    "model-picker",
-    "atmosphere",
-    "atlas",
-    "atlas-grid",
-    "engine-console",
-    "material-picture",
-    "materials-list",
-    "reference-contents",
-    "reference-reading",
-    "study",
-    "mine",
-    "custom-names",
-    "study-cards",
-    "about",
-    "book-actions",
-    "model-editor",
-    "model-capabilities",
-    "writing-settings",
-    "workspace",
-    "subagents",
-    "study-empty",
-    "study-online",
-    "search-works",
-    "search-detail",
-    "import-compact",
-    "source-manager",
-    "source-form",
-    "source-confirm",
-    "source-import",
-    "title-generator",
-    "atlas-draft",
-    "choose-book",
-    "study-ranking",
-    "study-intro",
-    "study-confirm",
-    "study-opening",
-    "story-memory",
-    "timeline",
-    "relationships",
-    "agent-tasks",
-    "agent-list",
-    "agent-child",
-    "typography",
-    "preferences",
-    "permissions",
-    "search-settings",
-    "ambient",
-    "birthday",
-    "agent-tools",
-    "agent-plus",
-    "agent-plus-night",
-    "workspace-folder",
-    "library-backup",
-    "swipe-catalog-before",
-    "swipe-catalog-drag",
-    "swipe-catalog-open",
-    "swipe-drawer-open",
-    "studio-multi",
-    "memo-edit",
-    "memo-inks",
-    "memo-preview",
-    "materials-213",
-    "materials-add",
-    "mine-213",
-    "reading-shelf",
-    "reading-chapter",
-    "reading-directory",
-    "reading-fold",
-    "typography-drag",
-    "rank-download",
-    "rank-body",
-    "rank-range",
-    "manuscript",
-    "manuscript-night",
-    "delete-confirm",
-    "font-import",
-    "theme-picker",
-    "theme-night",
-    "stats-options",
-)
+# 首个正式版（构建 47）的公开证书指纹。私钥和签名过程留在仓库外。
+RELEASE_CERT = "a4f928ce7d78f188886acb4d72cd7fa686d2a6e032618de491cfa9321a876af6"
 EXTRA = """.editorconfig .gitignore app/.gitignore app/proguard-rules.pro app/build.gradle art/ink.py build.gradle
 engine/.gitignore engine/agent.js engine/agent.test.mjs engine/book.js engine/build.mjs
 engine/compat.js engine/openai.js engine/package-lock.json engine/package.json engine/platform.js
@@ -197,25 +93,24 @@ def verify(apk, tools):
         return certs[0]
 
     def version(path):
-        line = tool("aapt", "dump", "badging", path).splitlines()[0]
+        metadata = tool("aapt", "dump", "badging", path)
+        check("application-debuggable" not in metadata, "Debug APK cannot be published")
+        line = metadata.splitlines()[0]
         print(path.name, line)
-        return re.match(
-            r"package: name='com\.liulian\.writing' versionCode='(\d+)' versionName='([^']+)'", line
-        ).groups()
+        match = re.match(
+            r"package: name='com\.liulian\.writing' versionCode='(\d+)' versionName='([\d.]+)'", line
+        )
+        check(match, "Unexpected package ID or version name")
+        return match.groups()
 
     code, name = version(apk)
-    check(name == "1.0.0", "Display version must be 1.0.0")
-    cert = signer(apk)
+    cert = signer(apk).lower()
+    check(cert == RELEASE_CERT, "Different release signing certificate")
     tool("zipalign", "-c", "-P", "16", "4", apk)
-    previous = OUT / APK
-    for old_name in ("Novel-1.0.0-debug.apk", "Novel-2.13.0-debug.apk"):
-        if previous.exists():
-            break
-        previous = OUT / old_name
-    if previous.exists():
-        check(signer(previous) == cert, "Different signing certificate")
-        check(int(code) >= int(version(previous)[0]), "Cannot install over previous version")
+    previous = [int(p.name[8:]) for p in OUT.glob("release-*") if p.is_dir() and p.name[8:].isdigit()]
+    check(int(code) > max([47, *previous]), "Increase versionCode before publishing")
     print("Verified signer:", cert)
+    return code, name
 
 
 def local(path, parent):
@@ -229,56 +124,27 @@ def local(path, parent):
     return path
 
 
-def retire_old():
-    # 只清理本项目之前导出的文件以免误删其他项目
-    count = 0
-    for path in list(OUT.iterdir()):
-        if path.name in (APK, SOURCE):
-            continue
-        if re.fullmatch(
-            r"durian_writing-(?:Android-(?:\d+\.\d+\.\d+-)?source\.zip|\d+\.\d+\.\d+-(?:debug\.apk|[\w-]+\.(?:png|jpg)))",
-            path.name,
-        ):
-            local(path, OUT).unlink()
-            count += 1
-        elif re.fullmatch(r"preview-2\.(11|12|13)\.0", path.name):
-            for image in local(path, OUT).iterdir():
-                if image.is_file() and image.suffix == ".png" and image.stem in LEGACY_SHOTS:
-                    local(image, path).unlink()
-                    count += 1
-            if not any(path.iterdir()):
-                local(path, OUT).rmdir()
-    print("Retired previous files:", count)
-
-
-LEGACY_SHOTS = set(
-    """chapters cover-remix cover-remix-local shelf-actions paper-picker publishing-menu publishing-style
-settings-after-paper-night chat parchment catalog-213 mine-213 materials-213 editor-pace editor-plan editor-landscape""".split()
-)
-
-
 def publish(build, tools):
     OUT.mkdir(exist_ok=True)
     check(OUT.resolve() == OUT, OUT)
     compiled = build / "app/build"
-    apk = compiled / "outputs/apk/debug/app-debug.apk"
-    verify(apk, tools)
-    preview = local(OUT / "preview-1.0.0", OUT)
-    preview.mkdir(exist_ok=True)
+    apk = compiled / "outputs/apk/release/app-release.apk"
+    code, name = verify(apk, tools)
+    dest = local(OUT / f"release-{code}", OUT)
+    check(not dest.exists(), dest)
     with tempfile.TemporaryDirectory(dir=str(OUT), prefix=".novel-") as tmp:
-        stage = Path(tmp)
-        pack(build, stage / SOURCE)
-        shutil.copyfile(apk, stage / APK)
-        check(digest(apk) == digest(stage / APK), "APK copy differs")
-        names = [s + ".png" for s in SHOTS]
-        for name in names:
-            shutil.copyfile(compiled / "screens" / name, stage / name)
-        for name in [APK, SOURCE] + names:
-            folder = preview if name in names else OUT
-            dest = local(folder / name, folder)
-            local(stage / name, stage).replace(dest)
-            print(dest, dest.stat().st_size)
-    retire_old()
+        stage = Path(tmp) / dest.name
+        stage.mkdir()
+        package = stage / f"durian_writing-{name}-release.apk"
+        source = stage / f"durian_writing-Android-{name}-source.zip"
+        pack(build, source)
+        shutil.copyfile(apk, package)
+        check(digest(apk) == digest(package), "APK copy differs")
+        (stage / "SHA256SUMS.txt").write_text(
+            "".join(f"{digest(f)}  {f.name}\n" for f in (package, source)), encoding="ascii"
+        )
+        stage.rename(dest)
+        print(dest / package.name)
 
 
 if __name__ == "__main__":
