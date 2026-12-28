@@ -36,6 +36,8 @@ class ChapterPlansPageTest {
             novel
         }
         onNodeWithText("章纲").performClick()
+        onNodeWithContentDescription("第 2 章章纲").assertDoesNotExist()
+        onNodeWithText("2　最后一班渡船").performClick()
         onNodeWithContentDescription("第 2 章章纲").performTextReplacement("船老大认出了船票，拒绝沈岚上船。")
         val edited = runOnIdle {
             val expected = book.editChapterPlan(book.id, 1, "b", "船老大认出了船票，拒绝沈岚上船。")
@@ -54,6 +56,10 @@ class ChapterPlansPageTest {
         onNodeWithContentDescription("返回").performClick()
         onNodeWithContentDescription("作品选项").assertIsDisplayed()
         onNodeWithText("章纲").performClick()
+        onNodeWithText("2　最后一班渡船").performClick()
+        onNodeWithContentDescription("切换到思维导图").performClick()
+        captureScreen("chapter-plans-map")
+        onNodeWithContentDescription("切换到文字").performClick()
         onNodeWithContentDescription("第 2 章章纲").assertTextContains("船老大认出了船票，拒绝沈岚上船。")
         runOnIdle { assertEquals(edited, vm.book) }
     }

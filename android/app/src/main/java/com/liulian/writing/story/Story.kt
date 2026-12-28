@@ -44,6 +44,7 @@ data class Story(
     val threads: List<ThreadNote> = emptyList(),
     val knowledge: List<Knowledge> = emptyList(),
     val plot: String = "",
+    val structureLayout: Int = 0,
 )
 
 fun Story.hasSetting() = setting.isNotBlank()
@@ -63,6 +64,7 @@ fun Story.json(): JSONObject =
     JSONObject()
         .put("setting", setting)
         .put("structure", structure)
+        .apply { if (structureLayout != 0) put("structureLayout", structureLayout) }
         .put("plot", plot)
         .put(
             "cast",
@@ -137,6 +139,7 @@ fun parseStory(o: JSONObject?, remap: Map<String, String>): Story {
                 )
         },
         plot = o.optString("plot"),
+        structureLayout = o.optInt("structureLayout").coerceIn(0, 4),
     )
 }
 

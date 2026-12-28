@@ -24,6 +24,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
@@ -38,10 +40,10 @@ internal enum class Slip(val label: String, val hint: String) {
 
     fun text(chapter: Chapter) = if (this == Plan) chapter.plan else chapter.memo
 
-    fun edit(session: EditorSession, chapter: Chapter, value: String) {
+    fun edit(session: EditorSession, chapter: Chapter, value: String, cursor: Int? = null) {
         if (session.chapter.id == chapter.id)
             session.update(chapter.id) {
-                if (this == Plan) it.copy(plan = value) else it.copy(memo = value)
+                if (this == Plan) it.copy(plan = value) else it.updateMemo(text = value, cursor = cursor)
             }
     }
 }
@@ -104,6 +106,7 @@ internal fun SlipSettings(chapter: Chapter, session: EditorSession, pins: SlipPi
                 { item.edit(session, chapter, it) },
                 Modifier.fillMaxWidth().semantics { contentDescription = "${item.label}内容" },
                 placeholder = { Text(item.hint) },
+                visualTransformation = if (item == Slip.Memo) memoTransformation(MaterialTheme.colorScheme, chapter.memoInk, chapter.memoInks) else VisualTransformation.None,
                 minLines = 3,
                 maxLines = 6,
             )
@@ -225,6 +228,9 @@ internal fun SlipPanel(
 ) {
     val c = MaterialTheme.colorScheme
     val value = item.text(chapter)
+    var graph by rememberSaveable(chapter.id, item) { mutableStateOf(false) }
+    var fieldValue by remember(chapter.id, item) { mutableStateOf(TextFieldValue(value)) }
+    val field = if (fieldValue.text == value) fieldValue else fieldValue.copy(text = value, composition = null)
     val threshold = with(LocalDensity.current) { 8.dp.toPx() }
     val resize = rememberDraggableState { motion.drag(it, true) }
     Column(
@@ -248,20 +254,35 @@ internal fun SlipPanel(
                     Icon(InkIcon.ChevronRight, null, Modifier.size(16.dp))
                 }
             }
+            if (item == Slip.Plan) MapSwitch(graph) {
+                graph = !graph
+                if (graph) motion.settle(motion.tall)
+            }
             TextButton(unpin) { Text("取消悬浮", style = MaterialTheme.typography.labelMedium) }
             IconButton(hide) { Icon(InkIcon.ChevronUp, "收起${item.label}", Modifier.size(20.dp)) }
         }
-        BasicTextField(
-            value,
-            { item.edit(session, chapter, it) },
+        if (graph && item == Slip.Plan) MindMapPanel(chapter.title, value, chapter.planLayout,
+            { layout -> session.update(chapter.id) { it.copy(planLayout = layout) } },
+            { item.edit(session, chapter, it) }, Modifier.weight(1f).fillMaxWidth(),
+            // 横屏或键盘弹出时不挤掉正文。关闭全屏后回到原来的文字章纲。
+            fullOnly = motion.tall < with(LocalDensity.current) { 192.dp.toPx() },
+            onClose = { graph = false },
+            onTitle = if (chapter.finalized) null else { title ->
+                session.update(chapter.id) { it.withMapTitle(title) }
+            })
+        else BasicTextField(
+            field,
+            { next ->
+                fieldValue = next
+                if (next.text != value) item.edit(session, chapter, next.text, next.selection.end)
+            },
             Modifier.weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
                 .onFocusChanged { focusChanged(it.isFocused) }
                 .semantics { contentDescription = "${item.label}内容" },
-            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                color = if (item == Slip.Memo) c.memoColor(chapter.memoInk) else c.onSurface
-            ),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onSurface),
+            visualTransformation = if (item == Slip.Memo) memoTransformation(c, chapter.memoInk, chapter.memoInks) else VisualTransformation.None,
             cursorBrush = SolidColor(c.tertiary),
             decorationBox = { field ->
                 Box(Modifier.fillMaxSize(), propagateMinConstraints = true) {

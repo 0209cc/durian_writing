@@ -110,6 +110,12 @@ class EditorSlipsTest {
             onNodeWithContentDescription("码字时速").assertIsDisplayed()
             assertTrue(body.fetchSemanticsNode().boundsInRoot.height >= 80f)
             shot("editor-landscape")
+            onNodeWithContentDescription("切换到思维导图").performClick()
+            onNodeWithContentDescription("思维导图画布").assertIsDisplayed()
+            onNodeWithContentDescription("退出全屏导图").performClick()
+            onNodeWithContentDescription("章纲内容").assertIsDisplayed()
+            body.assertIsDisplayed().assertTextContains("小舟靠岸。")
+            Unit
         }
 
     private fun start() =

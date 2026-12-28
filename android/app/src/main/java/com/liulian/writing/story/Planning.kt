@@ -100,6 +100,7 @@ internal fun Outline(book: Book, tab: Int, save: (Book) -> Unit, tools: PlanTool
             else -> book.story.plot
         }
     val guide = guides[tab]
+    var graph by rememberSaveable(book.id, tab, book.chapter.id) { mutableStateOf(false) }
     val c = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         if (tools != null) tools.header()
@@ -118,13 +119,28 @@ internal fun Outline(book: Book, tab: Int, save: (Book) -> Unit, tools: PlanTool
                 style = MaterialTheme.typography.titleMedium,
                 fontFamily = LocalWritingFont.current,
             )
+            if (tab == 1 || tab == 2) MapSwitch(graph) { graph = !graph }
             Text(
                 "${remember(draft) { draft.editorCount() }} 字  自动保存",
                 style = MaterialTheme.typography.bodySmall,
                 color = c.onSurfaceVariant,
             )
         }
-        PaperField(
+        if (graph && tab in 1..2) MindMapPanel(
+            if (tab == 1) book.title else book.chapter.title,
+            draft,
+            if (tab == 1) book.story.structureLayout else book.chapter.planLayout,
+            { layout ->
+                if (tab == 1) save(book.copy(story = book.story.copy(structureLayout = layout)))
+                else save(book.copy(chapters = book.chapters.map { if (it.id == book.chapter.id) it.copy(planLayout = layout) else it }))
+            },
+            { save(book.applyPlan(it, "保存$title")) },
+            Modifier.fillMaxWidth().height(320.dp),
+            onTitle = if (tab == 2 && book.chapter.finalized) null else { name ->
+                if (tab == 1) save(book.copy(title = name))
+                else save(book.copy(chapters = book.chapters.map { if (it.id == book.chapter.id) it.withMapTitle(name) else it }))
+            },
+        ) else PaperField(
             draft,
             { save(book.applyPlan(it, "保存$title")) },
             Modifier.fillMaxWidth(),

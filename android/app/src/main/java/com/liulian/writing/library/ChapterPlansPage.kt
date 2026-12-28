@@ -1,6 +1,8 @@
 package com.liulian.writing
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -23,6 +25,14 @@ internal fun ChapterPlansPage(vm: Notebook, back: () -> Unit) {
 }
 
 private class PlanSelection(val book: Book, val index: Int?)
+
+@Composable
+internal fun MapSwitch(graph: Boolean, toggle: () -> Unit) {
+    val focus = LocalFocusManager.current
+    IconButton({ focus.clearFocus(); toggle() }) {
+        Icon(if (graph) InkIcon.FileText else InkIcon.Workflow, if (graph) "切换到文字" else "切换到思维导图", Modifier.size(21.dp))
+    }
+}
 
 @Composable
 private fun ChapterPlansContent(vm: Notebook, back: () -> Unit) {
@@ -147,15 +157,20 @@ private fun ChapterPlansContent(vm: Notebook, back: () -> Unit) {
         ) {
             itemsIndexed(book.chapters, key = { _, chapter -> chapter.id }) { index, chapter ->
                 val name = "${index + 1}　${chapter.title}"
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        name,
-                        Modifier.weight(1f).semantics { heading() },
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        color = if (index == book.current) c.tertiary else c.onSurface,
-                    )
+                var expanded by rememberSaveable { mutableStateOf(false) }
+                var graph by rememberSaveable { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).heightIn(min = 52.dp).clickable(role = Role.Button) {
+                        focus.clearFocus()
+                        expanded = !expanded
+                    }.semantics { heading(); stateDescription = if (expanded) "已展开" else "已收起" },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (expanded) InkIcon.ChevronDown else InkIcon.ChevronRight, null, Modifier.size(18.dp))
+                        Text(name, Modifier.weight(1f).padding(start = 6.dp), style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            color = if (index == book.current) c.tertiary else c.onSurface)
+                    }
+                    if (expanded) MapSwitch(graph) { graph = !graph }
                     val label = if (chapter.plan.isBlank()) "AI 生成" else "AI 重写"
                     TextButton(
                         { prepare(index) },
@@ -163,12 +178,27 @@ private fun ChapterPlansContent(vm: Notebook, back: () -> Unit) {
                         enabled = canGenerate,
                     ) { Text(label) }
                 }
-                PaperField(
-                    chapter.plan,
-                    { text ->
-                        if (job == null && vm.ready && !vm.busy && !vm.importing)
-                            vm.book.editChapterPlan(book.id, index, chapter.id, text)?.let(vm::edit)
-                    },
+                if (!expanded) {
+                    HorizontalDivider(color = c.outlineVariant)
+                    return@itemsIndexed
+                }
+                val edit: (String) -> Unit = { text ->
+                    if (job == null && vm.ready && !vm.busy && !vm.importing)
+                        vm.book.editChapterPlan(book.id, index, chapter.id, text)?.let(vm::edit)
+                }
+                if (graph) MindMapPanel(chapter.title, chapter.plan, chapter.planLayout, { layout ->
+                    val live = vm.book
+                    if (job == null && available && live.id == book.id && live.chapters.getOrNull(index)?.id == chapter.id)
+                        vm.edit(live.copy(chapters = live.chapters.toMutableList().apply { this[index] = this[index].copy(planLayout = layout) }))
+                }, edit, Modifier.fillMaxWidth().height(290.dp), readOnly = !available || job != null,
+                    onTitle = if (chapter.finalized) null else { title ->
+                        val live = vm.book
+                        if (job == null && vm.ready && !vm.busy && !vm.importing && live.id == book.id &&
+                            !live.trash && live.chapters.getOrNull(index)?.id == chapter.id)
+                            vm.edit(live.copy(chapters = live.chapters.toMutableList().apply { this[index] = this[index].withMapTitle(title) }))
+                    })
+                else PaperField(
+                    chapter.plan, edit,
                     Modifier.fillMaxWidth().semantics { contentDescription = "第 ${index + 1} 章章纲" },
                     placeholder = { Text(Slip.Plan.hint) },
                     minLines = 3,
