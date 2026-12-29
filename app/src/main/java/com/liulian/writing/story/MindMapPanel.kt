@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -309,7 +310,11 @@ private fun MindBoard(
             ) {
                 val visible = Rect(-offset / zoom, Size(size.width / zoom, size.height / zoom))
                 val radius = CornerRadius(6.dp.toPx())
-                val stroke = Stroke(maxOf(.75f / zoom, 1.2.dp.toPx()))
+                // 只修圆折点，保留直线段、节点端口和加号的几何位置。
+                val stroke = Stroke(
+                    maxOf(.75f / zoom, 1.2.dp.toPx()),
+                    pathEffect = PathEffect.cornerPathEffect(gap / 2f),
+                )
                 val path = Path()
                 withTransform({
                     translate(offset.x, offset.y)
