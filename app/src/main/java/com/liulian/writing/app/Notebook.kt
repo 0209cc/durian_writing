@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
+import kotlin.time.measureTimedValue
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -20,6 +21,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
     internal val paper = PaperStore(app, viewModelScope)
     internal val atmosphere = AtmosphereStore(app, viewModelScope)
     internal val writingInput = WritingInputStore(app)
+    internal var pendingThreadId: String? = null
     internal var showAgent by mutableStateOf(false)
     private val transfer = Intent(app, AgentTransferService::class.java)
 
@@ -383,11 +385,13 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                     )
                                         tools.remove(i)
                                 }
-                            val reply =
-                                http.request(fitWindow(request.toString(), model.contextLimit, 0) {}) { text ->
+                            val fitted = fitWindow(request.toString(), model.contextLimit, 0) {}
+                            val (reply, elapsed) = measureTimedValue {
+                                http.request(fitted) { text ->
                                     viewModelScope.launch { if (talkingTo == id && client === http) partial = text }
                                 }
-                            usage = usage.record(JSONObject(reply))
+                            }
+                            usage = usage.record(JSONObject(reply), elapsed.inWholeNanoseconds)
                             reply
                         }
                     }
@@ -579,16 +583,18 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                 } else details = details.toMutableList().apply { set(thought, get(thought).copy(details = note)) }
                             }
                             if (stream) update { partial = prefix }
-                            val response = http.request(request, { note -> if (stream) update { think(note) } }) { text ->
-                                if (stream) {
-                                    val (visible, note) = splitReply(text)
-                                    update {
-                                        think(note)
-                                        partial = joinReply(prefix, visible)
+                            val (response, elapsed) = measureTimedValue {
+                                http.request(request, { note -> if (stream) update { think(note) } }) { text ->
+                                    if (stream) {
+                                        val (visible, note) = splitReply(text)
+                                        update {
+                                            think(note)
+                                            partial = joinReply(prefix, visible)
+                                        }
                                     }
                                 }
                             }
-                            usage = usage.record(JSONObject(response))
+                            usage = usage.record(JSONObject(response), elapsed.inWholeNanoseconds)
                             if (stream) {
                                 val message =
                                     JSONObject(response)

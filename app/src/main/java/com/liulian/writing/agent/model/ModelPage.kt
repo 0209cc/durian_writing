@@ -142,7 +142,7 @@ internal fun ModelPicker(vm: Notebook, manage: (() -> Unit)?, initialProvider: P
                         )
                         if (m.title != m.id) Secondary(m.id, lines = 1)
                         Secondary(
-                            "${m.contextLimit} tokens · ${if (m.vision) "图文" else "文本"}" +
+                            "${m.contextLimit.shortTokens()} tokens · ${if (m.vision) "图文" else "文本"}" +
                                 if (m.supportsDepth) " · ${m.protocol.label}" else ""
                         )
                     }
@@ -478,7 +478,7 @@ private fun ChannelEditor(vm: Notebook, original: Provider, close: () -> Unit) {
                                     overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.titleSmall,
                                 )
-                                Secondary("${model.contextLimit} tokens · ${model.thinking.label} · 点按编辑", lines = 2)
+                                Secondary("${model.contextLimit.shortTokens()} tokens · ${model.thinking.label} · 点按编辑", lines = 2)
                             }
                             IconButton({ models = models - model }) {
                                 Icon(InkIcon.X, "移除 ${model.title}", Modifier.size(20.dp))

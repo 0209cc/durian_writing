@@ -78,6 +78,13 @@ class AgentToolsPanelTest {
         waitUntil(10000) { onAllNodesWithText("估算中…").fetchSemanticsNodes().isEmpty() }
         tool("上次输入 / 当前窗口").assertDoesNotExist()
         captureScreen("agent-plus-night", true)
+        tool("本轮上下文").performScrollTo().performClick()
+        val cells = listOf("累计输入", "累计输出", "缓存命中率", "tokens/s").map {
+            tool(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        check(cells.zipWithNext().all { (left, right) -> left.top == right.top && left.right == right.left })
+        tool("tokens/s").assert(hasText("—"))
+        captureScreen("context-usage-night", true)
     }
 
     @Test

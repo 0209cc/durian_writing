@@ -17,9 +17,12 @@ data class TurnUsage(
     // 只用明确报告缓存的输入做分母。cacheKnown 仍表示所有输入的缓存均已知，兼容旧版存档。
     val cacheInput: Long = if (cacheKnown) input else 0,
     val outputReports: Int = reports,
+    // 最近一次成功请求的实际输出 / 请求总耗时（含首包等待，不含工具执行）。
+    val tokensPerSecond: Double? = null,
 ) {
-    fun record(response: JSONObject): TurnUsage {
-        val usage = response.modelUsage()?.tokenCounts() ?: return copy(calls = calls + 1, last = 0)
+    fun record(response: JSONObject, elapsedNanos: Long = 0): TurnUsage {
+        val usage = response.modelUsage()?.tokenCounts()
+            ?: return copy(calls = calls + 1, last = 0, tokensPerSecond = null)
         val total = input + usage.input
         val covered = cacheInput + if (usage.cached != null) usage.input else 0
         return TurnUsage(
@@ -32,6 +35,7 @@ data class TurnUsage(
             last = usage.input,
             cacheInput = covered,
             outputReports = outputReports + if (usage.output != null) 1 else 0,
+            tokensPerSecond = usage.output?.takeIf { it > 0 && elapsedNanos > 0 }?.let { it * 1e9 / elapsedNanos },
         )
     }
 
@@ -46,6 +50,7 @@ data class TurnUsage(
             .put("last", last)
             .put("cacheInput", cacheInput)
             .put("outputReports", outputReports)
+            .put("tokensPerSecond", tokensPerSecond)
 }
 
 internal fun JSONObject?.usageStats(): TurnUsage {
@@ -66,6 +71,7 @@ internal fun JSONObject?.usageStats(): TurnUsage {
         last = optInt("last").coerceAtLeast(0),
         cacheInput = if (valid) covered else 0,
         outputReports = optInt("outputReports", reports).coerceIn(0, reports),
+        tokensPerSecond = optDouble("tokensPerSecond").takeIf { it.isFinite() && it > 0 },
     )
 }
 

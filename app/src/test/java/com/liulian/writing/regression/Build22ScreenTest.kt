@@ -26,7 +26,7 @@ class Build22ScreenTest {
                     vm.book.withChat(
                         vm.book.chat.copy(
                             messages = listOf(Message(true, "核对这两条伏笔"), Message(false, reply)),
-                            usage = TurnUsage(3190, 462, 1800, true, 1, 1, 3190),
+                            usage = TurnUsage(1_048_576, 32_768, 524_288, true, 1, 1, 3190, tokensPerSecond = 25.2),
                         )
                     )
                 )
@@ -35,8 +35,12 @@ class Build22ScreenTest {
             onNodeWithText("回收顺序").assertIsDisplayed()
             captureScreen("rich")
             onNodeWithContentDescription("上下文用量").performClick()
-            onNodeWithText("累计输入").assertExists()
-            onNodeWithText("缓存命中率").assertExists()
+            val cells = listOf("累计输入" to "1.05M", "累计输出" to "32.8K", "缓存命中率" to "50%", "tokens/s" to "25.2")
+                .map { (label, value) ->
+                    onNode(hasText(label) and hasText(value)).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                }
+            check(cells.zipWithNext().all { (a, b) -> a.top == b.top && a.right == b.left && kotlin.math.abs(a.width - b.width) <= 1f })
+            onNodeWithText("上次输入").assertDoesNotExist()
             for (part in listOf("开启后只压缩", "次成功请求返回", "仅统计已回传"))
                 onNodeWithText(part, substring = true).assertDoesNotExist()
             onNodeWithText("压缩对话历史").performClick()
@@ -80,7 +84,7 @@ class Build22ScreenTest {
             val vm = home()
             val options =
                 listOf(
-                    ModelOption("deepseek-v4-pro", "深度写作", 131072),
+                    ModelOption("deepseek-v4-pro", "深度写作", 1_048_576),
                     ModelOption("deepseek-v4-flash", "快速校对"),
                     ModelOption("ink", "行文润色", 32768),
                     ModelOption("notes", "笔记助手"),
@@ -99,6 +103,8 @@ class Build22ScreenTest {
             }
             onNodeWithText("智能体").performClick()
             onNodeWithContentDescription("选择模型").performClick()
+            onNodeWithText("1.05M tokens", substring = true).assertIsDisplayed()
+            onNodeWithText("1048576 tokens", substring = true).assertDoesNotExist()
             onNodeWithText("高").performClick()
             onNodeWithText("确认选择").assertExists()
             captureScreen("model-picker", true)

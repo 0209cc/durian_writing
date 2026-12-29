@@ -1,7 +1,9 @@
 package com.liulian.writing
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,10 +19,19 @@ import kotlinx.coroutines.*
 
 internal fun Number.shortTokens(): String =
     when {
-        toLong() >= 1_000_000 -> String.format(Locale.ROOT, "%.2fM", toDouble() / 1_000_000)
-        toLong() >= 1000 -> String.format(Locale.ROOT, "%.1fK", toDouble() / 1000)
+        toLong() >= 999_950 -> String.format(Locale.ROOT, "%.2f", toDouble() / 1_000_000).trimEnd('0').trimEnd('.') + "M"
+        toLong() >= 1000 -> String.format(Locale.ROOT, "%.1f", toDouble() / 1000).removeSuffix(".0") + "K"
         else -> toString()
     }
+
+internal fun TurnUsage.speedText(): String {
+    val speed = tokensPerSecond ?: return "—"
+    return when {
+        speed < 0.1 -> "<0.1"
+        speed >= 1000 -> speed.shortTokens()
+        else -> String.format(Locale.ROOT, "%.1f", speed)
+    }
+}
 
 internal fun TurnUsage.cacheRateText(): String {
     if (cacheInput <= 0 || cached !in 0..cacheInput) return "—"
@@ -148,20 +159,24 @@ internal fun ContextPanel(vm: Notebook) {
         if (usage.reports == 0) return@Column
         SectionCaption("本对话用量")
         PaperPanel(Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                val cells = listOf(
-                    "累计输入" to usage.input.shortTokens(),
-                    "累计输出" to if (usage.outputReports > 0) usage.output.shortTokens() else "—",
-                    "缓存命中率" to usage.cacheRateText(),
-                    "上次输入" to if (usage.last > 0) usage.last.shortTokens() else "—",
-                )
-                cells.chunked(2).forEach { pair ->
-                    Row(Modifier.fillMaxWidth()) {
-                        pair.forEach { (title, value) ->
-                            Column(Modifier.weight(1f)) {
-                                Text(value, style = MaterialTheme.typography.titleLarge)
-                                Secondary(title)
-                            }
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 16.dp)) {
+                val type = MaterialTheme.typography
+                val number = if (maxWidth < 320.dp) type.titleSmall else type.titleMedium
+                // 平分整行；系统大字号下以最宽一项为准，整行可滑动，避免截掉单位。
+                Row(Modifier.horizontalScroll(rememberScrollState()).widthIn(min = maxWidth).width(IntrinsicSize.Max)) {
+                    listOf(
+                        "累计输入" to usage.input.shortTokens(),
+                        "累计输出" to if (usage.outputReports > 0) usage.output.shortTokens() else "—",
+                        "缓存命中率" to usage.cacheRateText(),
+                        "tokens/s" to usage.speedText(),
+                    ).forEach { (title, value) ->
+                        Column(
+                            Modifier.weight(1f).semantics(mergeDescendants = true) {}.padding(horizontal = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(value, style = number.copy(fontFeatureSettings = "tnum"), maxLines = 1)
+                            Secondary(title, lines = 1)
                         }
                     }
                 }

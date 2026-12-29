@@ -17,6 +17,33 @@ class CacheUsageTest {
     private fun usage(fields: String) = TurnUsage().record(report(fields))
 
     @Test
+    fun speedUsesOnlyTheLatestReportedOutputAndElapsedTime() {
+        val earlier = usage("""{"prompt_tokens":50,"completion_tokens":500}""")
+        val reply = report("""{"input_tokens":1200,"output_tokens":63}""")
+        val stats = earlier.record(reply, elapsedNanos = 2_500_000_000L)
+        assertEquals(563L, stats.output)
+        assertEquals("25.2", stats.speedText())
+        val book = Book(chats = listOf(Chat(usage = stats)))
+        assertEquals(stats, parseBook(JSONObject(book.json(local = true).toString())).chat.usage)
+        assertEquals("—", parseBook(book.json()).chat.usage.speedText())
+        assertEquals("—", stats.record(JSONObject(), 100_000_000L).speedText())
+        assertEquals("—", stats.record(report("""{"input_tokens":100}"""), 100_000_000L).speedText())
+        assertEquals("—", stats.record(reply, 0L).speedText())
+        assertEquals("—", earlier.json().usageStats().speedText())
+    }
+
+    @Test
+    fun compactTokenUnitsAreConsistentAtWindowBoundaries() {
+        assertEquals("999", 999.shortTokens())
+        assertEquals("1K", 1_000.shortTokens())
+        assertEquals("65.5K", 65_536.shortTokens())
+        assertEquals("1M", 999_999.shortTokens())
+        assertEquals("1M", 1_000_000.shortTokens())
+        assertEquals("1.05M", 1_048_576.shortTokens())
+        assertEquals("3.2M", 3_200_000L.shortTokens())
+    }
+
+    @Test
     fun compatibleStreamMergesUsageAfterFinishWithoutCountingSnapshotsTwice() {
         val sent = mutableListOf<JSONObject>()
         val sse =

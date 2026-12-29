@@ -3,6 +3,7 @@ package com.liulian.writing
 import android.content.Context
 import android.os.Build
 import java.io.IOException
+import java.math.RoundingMode
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -158,7 +159,7 @@ internal object DeepSeekLogin {
                 }
                 val value = wallet.optString("balance").takeIf { it.length <= 64 }?.toBigDecimalOrNull()
                     ?.takeIf { it.scale() in -32..64 } ?: return@mapNotNull null
-                symbol + value.stripTrailingZeros().toPlainString()
+                symbol + value.setScale(2, RoundingMode.HALF_UP).toPlainString()
             }.joinToString(" / ")
         }
         return listOfNotNull(amounts("normal_wallets").takeIf { it.isNotBlank() }?.let { "余额 $it" },

@@ -31,7 +31,9 @@ class AccountSessionTest {
         assertTrue(result.key.isEmpty())
         assertFalse(result.toString().contains(token))
         val wallets = JSONObject("""{"normal_wallets":[{"currency":"CNY","balance":"50.004000"},{"currency":"USD","balance":"0E-16"}],"bonus_wallets":[{"currency":"CNY","balance":".50"}]}""")
-        assertEquals("余额 ¥50.004 / $0 · 赠金 ¥0.5", DeepSeekLogin.wallets(wallets))
+        assertEquals("余额 ¥50.00 / $0.00 · 赠金 ¥0.50", DeepSeekLogin.wallets(wallets))
+        val bonus = JSONObject("""{"bonus_wallets":[{"currency":"USD","balance":"1.005"}]}""")
+        assertEquals("赠金 $1.01", DeepSeekLogin.wallets(bonus))
         assertEquals("", DeepSeekLogin.wallets(JSONObject()))
         assertEquals("", DeepSeekLogin.wallets(JSONObject("""{"normal_wallets":[{"currency":"CNY","balance":"1E10000000"}]}""")))
     }
