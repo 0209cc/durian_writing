@@ -30,8 +30,6 @@
 | <img src="docs/book-ranking.png" width="230" alt="番茄榜单中的分类、搜索和拆正文入口"> | <img src="docs/map-creator.png" width="230" alt="新建地图时预览山河图，切换疆域或空白画布"> | <img src="docs/cover-maker.png" width="230" alt="封面底图、排版和导出选项"> |
 | 按题材找书，选一章分析情节和写法。 | 手绘山川、城池和路线。新版还可自动生成山河图或疆域图。 | 选用本地图片或内置山景，排好书名后导出。 |
 
-> 自动生成地图已加入主分支，暂未包含在 1.0.0（构建 47）安装包中。
-
 ### 写作偏好
 
 | 水墨主题 | 环境音 | 码字统计 |
@@ -59,7 +57,9 @@ python runtime/native.py --node-only
 
 Windows 下使用 `gradlew.bat`。完整源码包已包含运行文件，可跳过还原步骤。
 
-从构建 55 或更早的源码升级时，请重新执行 `python runtime/native.py --node-only`。构建 56 的 Node 24 运行文件改用 Android 兼容的 epoll 路径，Gradle 会校验两个架构的文件，避免打包旧版本。还原 Node 和重新制作 npm 离线包时优先使用 [npmmirror](https://npmmirror.com/)，Node 另有[清华镜像](https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/)备用。镜像失败后会回退到上游，所有来源均校验固定摘要。手机安装引擎不需要连接这些镜像。
+内置引擎采用 [DSH Go](https://github.com/ccch1mneyyy/dsh-Go) 的分层安装思路。构建机按锁文件预装官方 DSH，生成公共包、架构包和校验清单。手机使用随应用分发的 Linux Node 24，只解包公共层和对应架构层，校验并自检后启用，不在手机上运行 npm。
+
+仓库已包含分层包，只有重制引擎才需运行 `python harness/build.py`。从构建 55 或更早的源码升级时，请重新还原 Node。还原 Node 和重制引擎时优先使用 [npmmirror](https://npmmirror.com/)，Node 另有[清华镜像](https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/)备用。镜像失败后会回退到上游，所有来源均校验固定摘要。
 
 ## 许可
 
