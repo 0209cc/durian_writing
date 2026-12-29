@@ -61,7 +61,7 @@ internal class MemoryTasks(
     }
 
     private fun requireModel(model: Route) {
-        if (model.model.isBlank() || model.key.isBlank()) throw CreationError("请先配置文本模型")
+        if (!model.configured) throw CreationError("请先配置文本模型")
     }
 
     private fun failure(e: Exception) =

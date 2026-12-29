@@ -23,7 +23,9 @@ data class Route(
     val thinkingProtocol: String = ModelOption(model).protocol.name,
     val maxOutput: Int = 0,
     val vision: Boolean = true,
+    val account: AccountSession? = null,
 ) {
+    val configured get() = model.isNotBlank() && (account?.active ?: key.isNotBlank())
     override fun toString() = "Route(redacted)"
 
     fun url(): HttpUrl {
@@ -37,6 +39,14 @@ data class Route(
                 url.fragment == null
         ) {
             "请填写 HTTPS 接口地址，不含查询参数或凭据"
+        }
+        if (account != null) {
+            require(endpoint == account.kind.endpoint)
+            when (account.kind) {
+                LoginKind.DeepSeek -> return url.newBuilder().addPathSegments("anthropic/v1/messages").build()
+                LoginKind.Codex -> return url.newBuilder().addPathSegment("responses").build()
+                LoginKind.Go -> Unit
+            }
         }
         return if (url.encodedPath.endsWith("/chat/completions")) url
         else url.newBuilder().addPathSegments("chat/completions").build()
@@ -54,13 +64,17 @@ internal val modelTransport by lazy {
         .build()
 }
 
-class ModelClient internal constructor(private val route: Route, transport: OkHttpClient) {
+class ModelClient internal constructor(private val route: Route, transport: OkHttpClient, conversation: String? = null) {
     constructor(route: Route) : this(route, modelTransport)
 
     // 共用连接池和工作线程，但每轮单独排队。停止一轮不能取消别的写作或校对请求。
     private val http = transport.newBuilder().dispatcher(Dispatcher(transport.dispatcher.executorService)).build()
     private val url by lazy { route.url() }
-    private val headers by lazy { route.headers() }
+    // 每轮会重建客户端。只发送固定长度的会话标识，不直接使用从备份导入的对话 ID。
+    private val session = conversation?.let {
+        java.util.UUID.nameUUIDFromBytes("durian:go:$it".toByteArray()).toString()
+    } ?: java.util.UUID.randomUUID().toString()
+    private val messages = if (route.account?.kind == LoginKind.DeepSeek) DeepSeekMessages() else null
     @Volatile
     var failure: String? = null
         private set
@@ -73,24 +87,41 @@ class ModelClient internal constructor(private val route: Route, transport: OkHt
 
     internal suspend fun request(json: String, reasoning: (String) -> Unit, progress: (String) -> Unit): String =
         withContext(Dispatchers.IO) {
-            // 审稿等入口可能从主线程进来，长文和图片的 JSON 转换也放到后台做。
-            val request = route.body(json)
-            val options = request.optJSONObject("stream_options") ?: JSONObject()
-            val askUsage = !usageRejected && !options.has("include_usage")
-            if (askUsage) request.put("stream_options", options.put("include_usage", true))
-            suspend fun send(canFallback: Boolean): String? {
-                val body = request.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-                val call = http.newCall(Request.Builder().url(url).headers(headers).post(body).build())
-                return awaitReply(call, json, progress, reasoning, canFallback)
-            }
-            send(askUsage) ?: run {
-                // 只撤回本次自动添加的参数。成功但无用量、网络失败或中途断流都不重发。
-                usageRejected = true
-                options.remove("include_usage")
-                if (options.length() == 0) request.remove("stream_options")
-                checkNotNull(send(false))
+            val login = route.account
+            if (login == null) return@withContext chat(json, route.headers(), reasoning, progress)
+            try {
+                login.authorized(route) { grant ->
+                    if (login.kind == LoginKind.Codex) CodexResponses.request(route, http, grant, json, reasoning, progress)
+                    else chat(json, login.headers(grant, session), reasoning, progress)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = e.loginMessage() ?: failure ?: "账号请求失败，请检查网络或重新登录"
+                failure = message
+                throw IOException(message)
             }
         }
+
+    private suspend fun chat(json: String, headers: Headers, reasoning: (String) -> Unit, progress: (String) -> Unit): String {
+        val request = messages?.body(route, json) ?: route.body(json)
+        if (route.account != null) request.put("model", route.model)
+        val options = request.optJSONObject("stream_options") ?: JSONObject()
+        val askUsage = messages == null && !usageRejected && !options.has("include_usage")
+        if (askUsage) request.put("stream_options", options.put("include_usage", true))
+        suspend fun send(canFallback: Boolean): String? {
+            val body = request.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            val call = http.newCall(Request.Builder().url(url).headers(headers).post(body).build())
+            return awaitReply(call, json, progress, reasoning, canFallback)
+        }
+        return send(askUsage) ?: run {
+            // 只撤回本次自动添加的参数。成功但无用量、网络失败或中途断流都不重发。
+            usageRejected = true
+            options.remove("include_usage")
+            if (options.length() == 0) request.remove("stream_options")
+            checkNotNull(send(false))
+        }
+    }
 
     private suspend fun awaitReply(
         call: Call,
@@ -115,11 +146,12 @@ class ModelClient internal constructor(private val route: Route, transport: OkHt
                             val reason = runCatching { response.peekBody(4096).string().lowercase() }.getOrNull().orEmpty()
                             if ("stream_options" in reason || "include_usage" in reason) return future.resume(null)
                         }
+                        if (route.account != null && it.code == 401) return future.resumeWithException(AccountRejected())
                         if (!it.isSuccessful)
                             return fail(
                                 when (it.code) {
                                     401,
-                                    403 -> "授权失败，请检查 API Key 和模型权限"
+                                    403 -> if (route.account == null) "授权失败，请检查 API Key 和模型权限" else "请检查账号套餐和模型权限"
                                     402 -> "模型账户余额不足"
                                     429 -> "请求过于频繁，请稍后再试"
                                     413 -> "模型请求过大，请减少附件或参考内容"
@@ -133,6 +165,11 @@ class ModelClient internal constructor(private val route: Route, transport: OkHt
                             )
                         try {
                             val stream = it.body ?: error("响应为空")
+                            if (messages != null) {
+                                val result = messages.read(stream.source(), { if (future.isActive) reasoning(it) },
+                                    { if (future.isActive) progress(it) })
+                                return future.resume(result)
+                            }
                             if (stream.contentType()?.subtype == "json") {
                                 val raw = stream.string()
                                 val choice = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)
@@ -163,6 +200,8 @@ class ModelClient internal constructor(private val route: Route, transport: OkHt
                                 if (future.isActive) parts.flush(progress)
                             }
                             if (future.isActive) future.resume(parts.result(done))
+                        } catch (e: LoginProblem) {
+                            fail(e.message ?: "DeepSeek 未完成回复")
                         } catch (_: Exception) {
                             fail("回复中断或格式不兼容，请重试")
                         }

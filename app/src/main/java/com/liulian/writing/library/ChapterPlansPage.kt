@@ -277,7 +277,7 @@ private fun PlanRequestDialog(
         targets.size > PLAN_BATCH_LIMIT -> "一次最多填 $PLAN_BATCH_LIMIT 章，请缩小范围。"
         else -> ""
     }
-    val configured = route.model.isNotBlank() && route.endpoint.isNotBlank() && route.key.isNotBlank()
+    val configured = route.configured && route.endpoint.isNotBlank()
     val c = MaterialTheme.colorScheme
     EditorDialog(if (index == null) "AI 批量填空" else "AI 生成章纲", close) {
         if (index == null) {
@@ -316,7 +316,7 @@ private fun PlanRequestDialog(
                 enabled = enabled && problem.isEmpty() && direction.length <= 800,
             ) { Text(if (index == null) "开始填空" else "生成预览") }
         } else {
-            Text("请先在模型管理中配置文本模型和 API Key。", Modifier.fillMaxWidth(), color = c.error)
+            Text("请先在模型管理中登录账号或配置文本模型。", Modifier.fillMaxWidth(), color = c.error)
             InkButton(close, Modifier.fillMaxWidth()) { Text("返回章纲") }
         }
     }

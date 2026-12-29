@@ -231,7 +231,7 @@ internal fun StudioGenerator(
     val enabled = !saving
     val reference = draft.reference != null
     val text = draft.reference ?: draft.manual
-    val ready = host != null && route.model.isNotBlank() && route.key.isNotBlank()
+    val ready = host != null && route.configured
     val available = vm.ready && !vm.busy && !vm.importing && vm.harness.progress.isEmpty()
     var choosing by remember(draft) { mutableStateOf(false) }
     if (choosing) {

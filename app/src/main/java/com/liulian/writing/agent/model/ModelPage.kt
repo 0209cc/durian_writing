@@ -42,7 +42,7 @@ internal fun Secondary(text: String, modifier: Modifier = Modifier, lines: Int =
     )
 
 @Composable
-internal fun ModelPicker(vm: Notebook, manage: (() -> Unit)?, close: () -> Unit) {
+internal fun ModelPicker(vm: Notebook, manage: (() -> Unit)?, initialProvider: Provider? = null, close: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val book = vm.models
     if (manage != null)
@@ -51,7 +51,7 @@ internal fun ModelPicker(vm: Notebook, manage: (() -> Unit)?, close: () -> Unit)
         }
     if (book.providers.isEmpty()) {
         Text(
-            "还没有模型，请先添加渠道。",
+            "还没有模型，请先登录账号或添加渠道。",
             Modifier.fillMaxWidth().padding(vertical = 20.dp),
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyMedium,
@@ -60,10 +60,11 @@ internal fun ModelPicker(vm: Notebook, manage: (() -> Unit)?, close: () -> Unit)
         InkButton(manage ?: close, Modifier.fillMaxWidth()) { Text(if (manage == null) "返回模型管理" else "去配置模型") }
         return
     }
-    var provider by remember(book) { mutableStateOf(book.current) }
-    var model by remember(book) { mutableStateOf(book.option) }
-    var depth by remember(book) { mutableStateOf(book.depth) }
-    val index = book.providers.indexOf(book.current).coerceAtLeast(0)
+    val initial = initialProvider?.takeIf { it in book.providers } ?: book.current
+    var provider by remember(book) { mutableStateOf(initial) }
+    var model by remember(book) { mutableStateOf(if (initial == book.current) book.option else initial.models.first()) }
+    var depth by remember(book) { mutableStateOf(if (initial == book.current) book.depth else Depth.DEFAULT) }
+    val index = book.providers.indexOf(initial).coerceAtLeast(0)
     LazyRow(
         Modifier.fillMaxWidth().padding(vertical = 8.dp),
         state = rememberLazyListState(index),
@@ -176,7 +177,8 @@ internal fun ModelPicker(vm: Notebook, manage: (() -> Unit)?, close: () -> Unit)
             }
         }
     }
-    if (provider.key.isBlank()) Secondary("此渠道尚未配置 API Key", Modifier.padding(8.dp))
+    if (provider.account?.active == false) Secondary("账号授权已失效，请在模型管理中重新登录", Modifier.padding(8.dp))
+    else if (provider.account == null && provider.key.isBlank()) Secondary("此渠道尚未配置 API Key", Modifier.padding(8.dp))
     Row(
         Modifier.fillMaxWidth().padding(top = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -193,7 +195,7 @@ internal fun ModelPicker(vm: Notebook, manage: (() -> Unit)?, close: () -> Unit)
                 if (next == book) close() else vm.configure(next, close)
             },
             Modifier.weight(1f),
-            !vm.savingSettings && !vm.busy,
+            !vm.savingSettings && !vm.busy && provider.account?.active != false,
         ) {
             Text(if (vm.busy) "生成中" else "确认选择")
         }
@@ -202,110 +204,57 @@ internal fun ModelPicker(vm: Notebook, manage: (() -> Unit)?, close: () -> Unit)
 
 @Composable
 internal fun ModelPage(vm: Notebook, back: () -> Unit) {
-    val c = MaterialTheme.colorScheme
     val book = vm.models
     var edit by remember { mutableStateOf<Provider?>(null) }
-    var picker by remember { mutableStateOf(false) }
+    var picker by remember { mutableStateOf<Provider?>(null) }
     val scroll = rememberScrollState()
     edit?.let { provider ->
         ChannelEditor(vm, provider) { edit = null }
         return
     }
-    Column(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = 16.dp)) {
-        SectionHeader("模型管理", back) {}
-        fun addChannel() {
-            edit = Provider(UUID.randomUUID().toString(), "", "", emptyList())
+    val custom = book.providers.filter { it.account == null }
+    val available = book.providers.count { it.account?.active ?: it.key.isNotBlank() }
+    Column(Modifier.widthIn(max = 640.dp).fillMaxSize().verticalScroll(scroll).padding(horizontal = 18.dp)
+        .padding(top = 8.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Orb(InkIcon.ArrowLeft, "返回", back)
+        Text("模型", Modifier.padding(start = 8.dp, top = 6.dp), style = MaterialTheme.typography.headlineMedium)
+        Secondary("${LoginKind.entries.size + custom.size} 个渠道 · $available 个可用", Modifier.padding(start = 8.dp))
+        if (book.providers.isNotEmpty()) {
+            SectionCaption("当前模型")
+            PaperPanel(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().clickable { picker = book.current }.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Icon(InkIcon.SlidersHorizontal, null)
+                    Column(Modifier.weight(1f)) {
+                        Text(book.option.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Secondary(if (!book.route.configured) "尚未就绪" else "${book.current.name} · 思考：${book.depth.title}")
+                    }
+                    Icon(InkIcon.ChevronRight, "切换模型")
+                }
+            }
         }
-        if (book.providers.isEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(scroll).padding(vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                InkMargin(Modifier.height(120.dp))
-                Text("尚未添加模型", style = MaterialTheme.typography.titleLarge, color = c.onSurface)
-                Text(
-                    "添加渠道后，即可获取模型列表或手动输入模型 ID。",
-                    Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = c.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                CreateButton("添加渠道", ::addChannel, Modifier.padding(top = 8.dp))
-            }
-        } else
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(scroll).padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clip(MaterialTheme.shapes.large)
-                        .background(c.primaryContainer)
-                        .clickable { picker = true }
-                        .padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            "当前模型  ·  ${book.current.name}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = c.onPrimaryContainer,
-                        )
-                        Text(
-                            book.option.title,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = c.onPrimaryContainer,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Icon(InkIcon.ChevronDown, null, tint = c.onPrimaryContainer)
+        LoginChannels(vm) { picker = it }
+        SectionCaption("自定义")
+        PaperPanel(Modifier.fillMaxWidth()) {
+            Column {
+                custom.forEach { p ->
+                    ChannelRow(p.name, "${p.models.size} 个模型 · " + when {
+                        p.key.isBlank() -> "未填密钥"
+                        p.id == book.selected -> "使用中"
+                        else -> "已配置"
+                    }, active = p.id == book.selected && p.key.isNotBlank()) { edit = p }
                 }
-                SectionCaption("我的渠道")
-                PaperPanel(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        book.providers.forEachIndexed { i, p ->
-                            if (i > 0) HorizontalDivider(Modifier.padding(start = 64.dp), color = c.outlineVariant)
-                            Row(
-                                Modifier.fillMaxWidth().clickable { edit = p }.padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                val active = p.id == book.selected
-                                Box(
-                                    Modifier.size(40.dp).border(1.dp, c.outlineVariant, CircleShape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        p.name.take(1).uppercase(),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = if (active) c.tertiary else c.onSurfaceVariant,
-                                    )
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        p.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Secondary("${p.models.size} 个模型")
-                                }
-                                Text(
-                                    if (p.key.isBlank()) "未填密钥" else if (active) "使用中" else "已配置",
-                                    color = c.primary,
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                                Icon(InkIcon.ChevronRight, null, Modifier.size(18.dp), c.onSurfaceVariant)
-                            }
-                        }
-                    }
+                Row(Modifier.fillMaxWidth().clickable { edit = Provider(UUID.randomUUID().toString(), "", "", emptyList()) }
+                    .heightIn(min = 60.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Icon(InkIcon.Plus, null)
+                    Text("添加渠道", style = MaterialTheme.typography.titleSmall)
                 }
-                CreateButton("添加渠道", ::addChannel, Modifier.fillMaxWidth().padding(top = 8.dp), tonal = true)
-                Secondary("密钥仅在本机加密保存。请使用支持工具调用的 Chat Completions 接口。", Modifier.padding(6.dp))
             }
+        }
+        Secondary("账号授权和自定义密钥仅在本机加密保存。模型调用按所选渠道的套餐或余额计费。", Modifier.padding(6.dp))
     }
-    if (picker) PaperSheet("切换模型", { picker = false }) { ModelPicker(vm, null) { picker = false } }
+    picker?.let { p -> PaperSheet("切换模型", { picker = null }) { ModelPicker(vm, null, p) { picker = null } } }
 }
 
 @Composable
@@ -325,7 +274,7 @@ private fun ChannelEditor(vm: Notebook, original: Provider, close: () -> Unit) {
     var manual by remember { mutableStateOf<ModelOption?>(null) }
     var fetched by remember { mutableStateOf<List<ModelOption>?>(null) }
     var fetching by remember { mutableStateOf(false) }
-    var activate by remember { mutableStateOf(vm.models.selected == original.id || vm.route.key.isBlank()) }
+    var activate by remember { mutableStateOf(vm.models.selected == original.id || !vm.route.configured) }
     var deleting by remember { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }

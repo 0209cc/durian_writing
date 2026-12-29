@@ -45,7 +45,7 @@ internal fun ProofreadPanel(book: Book, value: TextFieldValue, revise: (TextFiel
             book.chapter.finalized || vm.book.chapter.finalized -> "本章已定稿，取消定稿后才能纠错。"
             !source.matches(book, editor) || !source.matches(vm.book, editor) -> stale
             vm.route != route -> "模型设置已改变，请关闭后重新纠错。"
-            route.model.isBlank() || route.key.isBlank() || host == null -> "请先在模型设置中填写 HTTPS 地址、模型名和 API Key。"
+            !route.configured || host == null -> "请先在模型管理中登录账号或配置文本模型。"
             else -> null
         }
     val problem = blocked()

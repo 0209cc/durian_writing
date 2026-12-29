@@ -70,6 +70,7 @@ internal data class Provider(
     val models: List<ModelOption>,
     val key: String = "",
     val extra: String = "",
+    val account: AccountSession? = null,
 ) {
     fun route(model: ModelOption, depth: Depth) =
         Route(
@@ -82,6 +83,7 @@ internal data class Provider(
             model.protocol.name,
             model.maxOutput,
             model.vision,
+            account,
         )
 
     override fun toString() = "Provider(id=$id, count=${models.size})"
@@ -139,7 +141,7 @@ internal data class ModelBook(
 
     fun encode() =
         JSONObject()
-            .put("version", 3)
+            .put("version", 4)
             .put(
                 "providers",
                 JSONArray(
@@ -150,6 +152,7 @@ internal data class ModelBook(
                             .put("endpoint", p.endpoint)
                             .put("key", p.key)
                             .put("extra", p.extra)
+                            .put("login", p.account?.encode())
                             .put(
                                 "models",
                                 JSONArray(
@@ -226,9 +229,12 @@ internal data class ModelBook(
                             },
                             p.optString("key"),
                             p.optString("extra"),
+                            p.optJSONObject("login")?.let { AccountSession.decode(it) },
                         )
                     }
                     .filterNot { data.optInt("version") < 2 && it.isUnusedLegacyDefault() }
+                    .filter { p -> p.account?.let { p.id == it.kind.id && p.endpoint == it.kind.endpoint &&
+                        p.key.isEmpty() && p.extra.isEmpty() && p.models.isNotEmpty() } ?: true }
             if (providers.isEmpty()) return ModelBook()
             val selected = providers.find { it.id == data.optString("selected") }
             val model = selected?.models?.find { it.id == data.optString("model") }
@@ -253,11 +259,13 @@ internal data class ModelBook(
 }
 
 internal fun Route.headers(): Headers {
+    require(account == null)
     val headers = Headers.Builder()
     if (key.isNotEmpty()) headers.add("Authorization", "Bearer $key")
     val reserved =
         setOf(
             "authorization",
+            "x-dsh-auth-token",
             "host",
             "cookie",
             "connection",

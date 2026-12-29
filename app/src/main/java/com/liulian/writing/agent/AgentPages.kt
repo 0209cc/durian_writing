@@ -278,7 +278,7 @@ internal fun ChildChat(vm: Notebook, thread: AgentThread, back: () -> Unit) {
                     {
                         when {
                             sending -> vm.stop()
-                            vm.route.model.isBlank() || vm.route.key.isBlank() -> needsModel = true
+                            !vm.route.configured -> needsModel = true
                             vm.followUp(thread.id, draft) -> {
                                 focus.clearFocus()
                                 draft = ""

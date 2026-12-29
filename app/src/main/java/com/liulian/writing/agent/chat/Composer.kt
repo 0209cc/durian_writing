@@ -67,7 +67,7 @@ private fun Route.sendTarget() = "发送给 ${runCatching { url().host }.getOrDe
 
 internal fun Route.attachmentWarning(files: List<ChatFile>): String = when {
     files.isEmpty() -> ""
-    key.isBlank() || model.isBlank() -> "请先设置接收附件的模型"
+    !configured -> "请先设置接收附件的模型"
     !accepts(files) -> "当前模型仅接收文本，请切换图文模型或移除视觉附件"
     files.any { it.visual && !it.canSave } -> "备份不含图片、视频或 PDF 原件，请移除或重新添加"
     files.any { it.kind == "binary" } -> "暂不支持此格式，只能发送文件信息"
@@ -76,7 +76,7 @@ internal fun Route.attachmentWarning(files: List<ChatFile>): String = when {
 
 internal fun Route.attachmentNotice(files: List<ChatFile>): String {
     if (files.isEmpty()) return ""
-    if (key.isBlank() || model.isBlank()) return "请先设置接收附件的模型"
+    if (!configured) return "请先设置接收附件的模型"
     if (!accepts(files)) return "当前模型仅接收文本，请切换图文模型或移除视觉附件"
     val limit = files.framesPerFile()
     val scopes = files.map { file ->
@@ -348,7 +348,7 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
                             checking -> pending?.cancel()
                             vm.busy -> vm.stop()
                             voice -> dictate()
-                            vm.route.key.isBlank() -> settings()
+                            !vm.route.configured -> settings()
                             vm.importing -> vm.notify("文件读取中，请稍候")
                             chat.isStudioChat -> vm.send()
                             else -> prepareSend()

@@ -37,6 +37,8 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
     }
     internal val harness = Harness(app, viewModelScope)
     private val vault = Vault(app)
+    private val accountStore = AccountStore(vault::save)
+    internal val logins = LoginController(app, viewModelScope, this)
     private val file = AtomicFile(File(app.filesDir, "library.json"))
     private data class SaveRequest(val snapshot: Library, val restored: CompletableDeferred<Unit>? = null)
     private val queue = Channel<SaveRequest>(Channel.CONFLATED)
@@ -148,7 +150,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) { runCatching { app.pruneAttachments(library) } }
                 models =
                     withContext(Dispatchers.IO) {
-                        runCatching { vault.load() }
+                        runCatching { vault.load().also(accountStore::attach) }
                             .getOrElse {
                                 notify("请重新设置模型凭据")
                                 ModelBook()
@@ -288,7 +290,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         savingSettings = true
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { vault.save(r) }
+                accountStore.commit(r)
                 models = r
                 done()
             } catch (_: Exception) {
@@ -312,7 +314,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         val thread = parent.chat.agents.find { it.id == id } ?: return false
         val model = route
         if (busy || thread.running || question.isBlank() || !ready) return false
-        if (model.key.isBlank() || model.model.isBlank()) {
+        if (!model.configured) {
             notify("请先配置写作模型")
             return false
         }
@@ -320,7 +322,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
             notify("请等待环境安装完成")
             return false
         }
-        val http = ModelClient(model)
+        val http = ModelClient(model, modelTransport, parent.chat.id)
         var child =
             thread.copy(
                 lines = thread.lines + AgentLine(true, question.trim()),
@@ -419,7 +421,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         if (bound.sumOf { it.body.length.toLong() } > 32000) return notify("卡片总长超过 32000 字，请减少本轮卡片")
         val prompt = snapshot.chat.requestText(bound)
         if (prompt.isEmpty()) return
-        if (route.model.isBlank() || route.key.isBlank()) return notify("请先配置写作模型")
+        if (!route.configured) return notify("请先配置写作模型")
         if (snapshot.chat.isStudioChat && (approvedFiles.isNotEmpty() || bound.isNotEmpty()))
             return notify("工坊对话不支持额外附件或卡片")
         if (!route.accepts(approvedFiles)) return notify("请切换图文模型或移除视觉附件")
@@ -460,7 +462,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         if (!ready || busy || importing || harness.progress.isNotEmpty()) return
         val origin = book
         val previous = origin.interruptedReply() ?: return notify("请回到原章节并恢复原先关联的章节后继续")
-        if (route.model.isBlank() || route.key.isBlank()) return notify("请先配置写作模型")
+        if (!route.configured) return notify("请先配置写作模型")
         val lastUser = origin.chat.messages[origin.chat.messages.lastIndex - 1]
         if (previous.text.isBlank() && previous.details.none { it.change } && (lastUser.files.isNotEmpty() || lastUser.cardIds.isNotEmpty())) {
             if (clearDraft) draft("")
@@ -478,8 +480,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         if (
             busy ||
                 task.tooLong ||
-                route.key.isBlank() ||
-                route.model.isBlank() ||
+                !route.configured ||
                 task.chapter != origin.chapter ||
                 task.route != route
         )
@@ -499,7 +500,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         val options = workspace.options(snapshot.id)
         val prefs = if (options.instructions.isBlank()) library.style else
             "本书要求：${options.instructions}\n通用偏好：${library.style}"
-        val http = ModelClient(model)
+        val http = ModelClient(model, modelTransport, snapshot.chat.id)
         client = http
         busy = true
         val prefix = resume?.text.orEmpty()

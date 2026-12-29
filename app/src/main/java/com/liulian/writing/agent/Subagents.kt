@@ -154,7 +154,7 @@ internal fun SubagentPanel(vm: Notebook, close: () -> Unit) {
                 chapter.body.isBlank() -> "本章还没有正文。"
                 roles.isEmpty() -> "请至少选一位编辑。"
                 task?.tooLong == true -> "本章太长，请拆分章节或调大模型窗口。"
-                route.key.isBlank() || route.model.isBlank() -> "请先在「我的 → 模型管理」配置模型。"
+                !route.configured -> "请先在「我的 → 模型管理」配置模型。"
                 else -> null
             }
         if (hint != null) Text(hint, Modifier.padding(10.dp), color = c.error)

@@ -247,7 +247,7 @@ private fun ChatContent(
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (chat.messages.isEmpty()) {
-                Welcome(open, show, vm.route.key.isBlank(), vm.library.prompts, vm.workspace.options(book.id).access) { if (current()) vm.bindCard(it) }
+                Welcome(open, show, !vm.route.configured, vm.library.prompts, vm.workspace.options(book.id).access) { if (current()) vm.bindCard(it) }
             } else {
                 ChatTimeline(
                     Modifier.fillMaxSize(),
@@ -490,7 +490,7 @@ private fun Welcome(
             }
             if (missing)
                 TextButton(onClick = { open(Page.Models) }) {
-                    Text("设置模型与 API Key", style = MaterialTheme.typography.labelMedium)
+                    Text("登录账号或设置模型", style = MaterialTheme.typography.labelMedium)
                     Icon(InkIcon.ChevronRight, null, Modifier.size(16.dp))
                 }
         }
