@@ -50,6 +50,19 @@ internal suspend fun selectRuntime(
 
 private const val checkText = "小舟靠岸"
 
+internal class InstallExit(val code: Int) : IllegalStateException("Node exit $code")
+
+internal fun installProblem(stage: String, cause: Exception): String = when {
+    cause is InstallExit && cause.code == 159 ->
+        "系统限制了本机引擎运行（SIGSYS 159）。请先使用轻量模式，并反馈引擎日志。"
+    stage.startsWith("自检") -> "运行时未通过自检，请查看日志。"
+    stage.startsWith("Linux") -> "npm 离线安装失败，请检查空间或查看日志。"
+    stage.startsWith("校验") -> "官方 DSH 版本核验失败，未切换环境。"
+    stage.startsWith("清理") -> "未能清理临时安装文件，请重试。"
+    stage.startsWith("写入") -> "写作配置写入失败，请检查存储空间。"
+    else -> "安装失败，请检查可用空间后重试。"
+}
+
 // Android 的应用数据目录可带有路径别名。只规范化父路径，仍拒绝目录本身被重定向。
 internal fun File.isDirectDirectoryIn(parent: File): Boolean =
     parentFile == parent && name !in setOf(".", "..") && isDirectory &&
@@ -323,7 +336,8 @@ internal class Harness(private val app: Application, private val scope: Coroutin
             }
             val exit = process.waitFor()
             terminal("[exit $exit]")
-            check(exit == 0 && verified)
+            if (exit != 0) throw InstallExit(exit)
+            check(verified)
             if (expected != null) terminal("DSH CLI · $expected")
         } finally {
             withContext(NonCancellable) { killer.cancelAndJoin() }
@@ -392,14 +406,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                 throw e
             } catch (e: Exception) {
                 log("$progress · ${e.javaClass.simpleName}")
-                problem = when {
-                    progress.startsWith("自检") -> "运行时未通过自检，请查看日志。"
-                    progress.startsWith("Linux") -> "npm 离线安装失败，请检查空间或查看日志。"
-                    progress.startsWith("校验") -> "官方 DSH 版本核验失败，未切换环境。"
-                    progress.startsWith("清理") -> "未能清理临时安装文件，请重试。"
-                    progress.startsWith("写入") -> "写作配置写入失败，请检查存储空间。"
-                    else -> "安装失败，请检查可用空间后重试。"
-                }
+                problem = installProblem(progress, e)
             } finally {
                 if (problem.isNotEmpty()) log(problem)
                 withContext(NonCancellable + Dispatchers.IO) {

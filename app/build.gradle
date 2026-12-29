@@ -11,6 +11,33 @@ def harnessBytes = harnessFiles.sum { input ->
 }
 def bridgeBytes = fileTree(new File(runtimeAssets, 'bridge')).files.sum { it.length() }
 
+// Node 不进 Git，防止增量构建沿用旧版 Linux 运行文件。
+def nodeHashes = [
+    'arm64-v8a': '68b4ec1b6350db2fe19846cf7f6ddb3627d108198f9d38b774cfd704d15cf494',
+    'x86_64': '7f10f51c4f52fd7e977c50878e863bc09d3e82fa2ea0daf37768860c07647712',
+]
+def nativeRoot = file('src/main/jniLibs')
+def verifyAndroidNode = tasks.register('verifyAndroidNode') {
+    inputs.property('expected', nodeHashes)
+    inputs.files(nodeHashes.keySet().collect { new File(nativeRoot, "$it/libnovel_node.so") })
+    outputs.upToDateWhen { true }
+    doLast {
+        nodeHashes.each { abi, expected ->
+            def node = new File(nativeRoot, "$abi/libnovel_node.so")
+            def digest = java.security.MessageDigest.getInstance('SHA-256')
+            if (node.isFile()) {
+                node.withInputStream { input ->
+                    new java.security.DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
+                }
+            }
+            if (digest.digest().encodeHex().toString() != expected) {
+                throw new GradleException("Missing or outdated Node for $abi. Run python runtime/native.py --node-only")
+            }
+        }
+    }
+}
+tasks.named('preBuild') { dependsOn verifyAndroidNode }
+
 android {
     namespace = 'com.liulian.writing'
     compileSdk = 37
@@ -18,7 +45,7 @@ android {
         applicationId = 'com.liulian.writing'
         minSdk = 26
         targetSdk = 36
-        versionCode = 55
+        versionCode = 56
         versionName = '1.0.0'
         buildConfigField 'long', 'HARNESS_BYTES', "${harnessBytes + bridgeBytes}L"
         buildConfigField 'long', 'EMBEDDED_BYTES', "${new File(runtimeAssets, 'agent.js').length()}L"

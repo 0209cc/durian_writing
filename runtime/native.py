@@ -6,6 +6,7 @@ import io
 import pathlib
 import tarfile
 import urllib.request
+import http.client
 import concurrent.futures
 import shutil
 
@@ -28,20 +29,50 @@ hashes = {line.split()[1]: line.split()[0] for line in lock.read_text().splitlin
 
 
 def get(url, sha=None):
-    # 缓存里的文件也要校验
-    # 新下载的文件通过校验后才换成正式文件名
     p = cache / url.split("/")[-1]
-    download = not p.exists()
-    candidate = p.with_suffix(p.suffix + ".part") if download else p
-    if download:
-        urllib.request.urlretrieve(url, candidate)
-    actual = hashlib.sha256(candidate.read_bytes()).hexdigest()
     expected = sha or hashes.get(p.name)
-    if expected != actual:
-        raise ValueError(f"{p.name} sha256: {actual}")
-    if download:
-        candidate.replace(p)
-    return p
+    if not expected:
+        raise ValueError('Missing checksum: ' + p.name)
+    if p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest() == expected:
+        return p
+    candidate = p.with_suffix(p.suffix + '.part')
+    node = 'https://nodejs.org/dist/'
+    mirrors = (['https://npmmirror.com/mirrors/node/', 'https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/']
+               if url.startswith(node) else ['https://mirrors.tuna.tsinghua.edu.cn/debian/'])
+    suffix = url.removeprefix(node).removeprefix('https://deb.debian.org/debian/')
+    for source in [mirror + suffix for mirror in mirrors] + [url]:
+        try:
+            print('Downloading', source, flush=True)
+            with urllib.request.urlopen(source, timeout=40) as response, candidate.open('wb') as out:
+                shutil.copyfileobj(response, out)
+            if hashlib.sha256(candidate.read_bytes()).hexdigest() != expected:
+                raise ValueError('SHA-256 mismatch')
+            candidate.replace(p)
+            return p
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            if source == url:
+                raise
+            print('Mirror failed:', exc, flush=True)
+
+
+# Node v24.22.3 deps/uv/src/unix/linux.c: UV_USE_IO_URING=0 only disables
+# SQPOLL, not epoll batching. Match libuv's Android backend: leave the ring
+# uninitialized (uv__iou_init is void and normally returns early on Android).
+# Only for these exact upstream releases; offsets are from ELF .symtab.
+def android_node(path, arch):
+    offset, prologue, ret, expected = {
+        'arm64': (21999040, 'fd7bb0a9fd030091', 'c0035fd6', '68b4ec1b6350db2fe19846cf7f6ddb3627d108198f9d38b774cfd704d15cf494'),
+        'x64': (23379632, '554889e541574189', 'c3', '7f10f51c4f52fd7e977c50878e863bc09d3e82fa2ea0daf37768860c07647712'),
+    }[arch]
+    with path.open('r+b') as node:
+        node.seek(offset)
+        if node.read(8).hex() != prologue:
+            raise ValueError('Unexpected libuv version')
+        node.seek(offset)
+        node.write(bytes.fromhex(ret))
+        node.seek(0)
+        if hashlib.file_digest(node, 'sha256').hexdigest() != expected:
+            raise ValueError('Unexpected Android Node checksum')
 
 
 def deb(path):
@@ -68,6 +99,7 @@ def build(config):
         temp = target.with_suffix(".so.part")
         with temp.open("wb") as f:
             shutil.copyfileobj(bundle.extractfile(prefix + "/bin/node"), f)
+        android_node(temp, arch)
         temp.replace(target)
         if args.node_only:
             return

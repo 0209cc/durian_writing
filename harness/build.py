@@ -2,6 +2,7 @@
 import argparse
 import base64
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -18,6 +19,7 @@ DEST = HERE.parent / 'app/src/main/assets/harness.zip'
 ENTRY = 'node_modules/@deepseek-ai/dsh/lib/bin.js'
 VERSION = '0.3.0-rc.3'
 REGISTRY = 'https://registry.npmjs.org/'
+MIRROR = 'https://registry.npmmirror.com/'
 NPM = dict(resolved=REGISTRY + 'npm/-/npm-11.17.0.tgz',
            integrity='sha512-PurxiZexEHDTE4SSaLI3ZrnbAGiZfeyUcQcxcP5D+hfytNAze/D1IzDuInTn9XVLIbAQUnQuSPXJx02LHjLvQw==')
 
@@ -53,18 +55,31 @@ def tarball(meta, cache):
     rel = cache_path(meta)
     extra = hashlib.sha256(meta['integrity'].encode()).hexdigest() + '.tgz'
     target = cache / rel
+    def valid(data):
+        return 'sha512-' + base64.b64encode(hashlib.sha512(data).digest()).decode() == meta['integrity']
+
     for path in (target, cache / extra, cache / Path(meta['resolved']).name, Path.home() / 'AppData/Local/npm-cache' / rel):
         if path.is_file():
             data = path.read_bytes()
-            break
+            if valid(data):
+                if path == target:
+                    return data
+                break
     else:
-        with urllib.request.urlopen(meta['resolved'], timeout=90) as response:
-            data = response.read()
-    if 'sha512-' + base64.b64encode(hashlib.sha512(data).digest()).decode() != meta['integrity']:
-        raise ValueError('bad SRI: ' + meta['resolved'])
-    if not target.exists():
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+        for registry in (MIRROR, REGISTRY):
+            url = registry + meta['resolved'][len(REGISTRY):]
+            try:
+                with urllib.request.urlopen(url, timeout=30) as response:
+                    data = response.read()
+                if not valid(data):
+                    raise ValueError('bad SRI: ' + url)
+                break
+            except (OSError, http.client.HTTPException, ValueError):
+                if registry == REGISTRY:
+                    raise
+                print('Mirror unavailable, using npm:', meta['resolved'])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
     return data
 
 

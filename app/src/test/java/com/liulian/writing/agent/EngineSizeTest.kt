@@ -12,6 +12,13 @@ import org.junit.rules.TemporaryFolder
 class EngineSizeTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun systemRestrictionsAreNotReportedAsStorageErrors() {
+        for (stage in listOf("Linux · npm ci", "校验 DSH CLI 版本")) {
+            assertTrue(installProblem(stage, InstallExit(159)).contains("SIGSYS 159"))
+            assertFalse(installProblem(stage, InstallExit(1)).contains("SIGSYS"))
+        }
+    }
+
     @Test fun installationCleanupAcceptsAliasedParentsButRejectsOtherLocations() {
         val staging = temp.newFolder("staging")
         val tools = staging.resolve(".install")
