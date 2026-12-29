@@ -3,13 +3,13 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
-// 读取 ZIP 中央目录；按解压后的有效负载计量，避免启动时在手机上额外解压一次。
+// 安装标记覆盖分层清单和写作桥，避免 APK 更新后误用旧脚本。
 def runtimeAssets = file('src/main/assets')
-def harnessFiles = ['harness.zip', 'npm.zip'].collect { new File(runtimeAssets, it) }
-def harnessBytes = harnessFiles.sum { input ->
-    new java.util.zip.ZipFile(input).withCloseable { archive -> archive.entries().toList().sum { it.size } }
-}
-def bridgeBytes = fileTree(new File(runtimeAssets, 'bridge')).files.sum { it.length() }
+def runtimeManifest = new File(runtimeAssets, 'runtime/manifest.json')
+def bridgeFiles = fileTree(new File(runtimeAssets, 'bridge')).files.sort { it.name }
+def revision = java.security.MessageDigest.getInstance('SHA-256')
+([runtimeManifest, new File(runtimeAssets, 'agent.js')] + bridgeFiles).each { revision.update(it.bytes) }
+def runtimeId = revision.digest().encodeHex().toString()
 
 // Node 不进 Git，防止增量构建沿用旧版 Linux 运行文件。
 def nodeHashes = [
@@ -45,9 +45,10 @@ android {
         applicationId = 'com.liulian.writing'
         minSdk = 26
         targetSdk = 36
-        versionCode = 57
+        versionCode = 58
         versionName = '1.0.0'
-        buildConfigField 'long', 'HARNESS_BYTES', "${harnessBytes + bridgeBytes}L"
+        buildConfigField 'String', 'RUNTIME_ID', "\"${runtimeId}\""
+        buildConfigField 'long', 'BRIDGE_BYTES', "${bridgeFiles.sum { it.length() }}L"
         buildConfigField 'long', 'EMBEDDED_BYTES', "${new File(runtimeAssets, 'agent.js').length()}L"
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
     }

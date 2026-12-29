@@ -37,7 +37,9 @@ class DeviceAgentTest {
         }
         assertTrue(harness.logs.toString(), harness.logs.any { "turn/end completed" in it })
         if (harness.supported) {
-            assertTrue(harness.logs.any { "npm-cli.js ci --offline" in it })
+            assertFalse(harness.logs.any { "npm-cli.js" in it })
+            assertTrue(harness.logs.any { "runtime/base.zip" in it })
+            assertEquals(1, harness.logs.count { "runtime/engine-" in it })
             assertTrue(harness.logs.contains("DSH CLI · ${harness.version}"))
             assertNotEquals(harness.logs.toString(), RuntimeMode.Embedded, harness.mode)
             assertTrue(harness.logs.toString(), harness.logs.any { "stdout │ dsh: writing ready" in it })

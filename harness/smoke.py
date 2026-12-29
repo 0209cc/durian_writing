@@ -1,6 +1,8 @@
 """打包后离线检查命令行能否启动不用发送提示词或提供密钥也不用启动网站"""
 
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -11,7 +13,7 @@ import tempfile
 import zipfile
 
 sys.dont_write_bytecode = True
-from build import DEST, ENTRY, VERSION, check_path, isolated_env, manifests, files
+from build import ABIS, DEST, ENTRY, VERSION, check_path, isolated_env, manifests, files
 
 
 def extract(asset, root):
@@ -25,15 +27,16 @@ def extract(asset, root):
                 shutil.copyfileobj(src, dst)
 
 
-def install(node, root, home, arch):
-    work = root / '.install'
-    for name in ('package.json', 'package-lock.json'):
-        shutil.copyfile(work / arch / name, root / name)
-    subprocess.run([node, '.install/npm/bin/npm-cli.js', 'ci', '--offline', '--ignore-scripts',
-                    '--omit=optional', '--omit=dev', '--no-bin-links', '--no-audit', '--no-fund',
-                    '--update-notifier=false', '--cache=.install/cache', '--os=linux', '--libc=glibc',
-                    '--cpu=' + arch] + (['--force'] if os.name == 'nt' else []),  # Windows 测试机仅解包 Linux 依赖
-                   env=isolated_env(home), cwd=root, check=True, timeout=300)
+def install(assets, root, arch):
+    manifest = json.loads((assets / 'manifest.json').read_bytes())
+    assert manifest['schema'] == 2 and manifest['dshVersion'] == VERSION
+    abi = next(key for key, cpu in ABIS.items() if cpu == arch)
+    for key in ('base', 'engine-' + abi):
+        layer = manifest['layers'][key]
+        archive = assets / (key + '.zip')
+        assert archive.name == layer['asset'] and archive.stat().st_size == layer['bytes']
+        assert hashlib.sha256(archive.read_bytes()).hexdigest() == layer['sha256']
+        extract(archive, root)
     for package in manifests(arch)[0]['dependencies']:
         assert (root / 'node_modules' / package / 'package.json').is_file(), package
 
@@ -106,12 +109,10 @@ if __name__ == "__main__":
     cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         root = Path(tmp) / "app"
-        extract(args.asset, root)
-        extract(args.asset.with_name('npm.zip'), root)
         home = Path(tmp) / "home"
         home.mkdir()
         node = str(Path(args.node).resolve())
-        install(node, root, home, args.arch)
+        install(args.asset, root, args.arch)
         smoke(node, root, home, cache)
         subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / 'runtime/test_bridge.py'),
                         node, str(root)], check=True)

@@ -1,0 +1,25 @@
+{
+  "schema": 2,
+  "dshVersion": "0.3.0-rc.3",
+  "nodeVersion": "24.22.3",
+  "layers": {
+    "base": {
+      "asset": "base.zip",
+      "bytes": 74128482,
+      "uncompressedBytes": 236523216,
+      "sha256": "584c384a06a66f1c7d6b6ff492260236a95543714f2cec316888af86de11802a"
+    },
+    "engine-arm64-v8a": {
+      "asset": "engine-arm64-v8a.zip",
+      "bytes": 112443,
+      "uncompressedBytes": 625892,
+      "sha256": "bfedbcc5a2dcb5e935572d50cf2f9b69148cf3a3714ee446b215ca754b5a9ff7"
+    },
+    "engine-x86_64": {
+      "asset": "engine-x86_64.zip",
+      "bytes": 103857,
+      "uncompressedBytes": 380320,
+      "sha256": "8b8783160dbccf992e35caa073c2b0a87d0f2895632eae187e23626a16556cf1"
+    }
+  }
+}

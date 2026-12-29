@@ -1,4 +1,4 @@
-"""打包官方 npm CLI 和按 integrity 寻址的离线缓存。安装由手机上的 Linux Node 执行。"""
+"""按 DSH Go 的构建流程，在主机安装 Linux 依赖，分层打包可直接启动的 CLI。"""
 import argparse
 import base64
 import hashlib
@@ -9,13 +9,15 @@ import os
 from pathlib import Path, PureWindowsPath
 import shutil
 import stat
+import subprocess
 import tarfile
 import tempfile
 import urllib.request
 import zipfile
 
 HERE = Path(__file__).resolve().parent
-DEST = HERE.parent / 'app/src/main/assets/harness.zip'
+DEST = HERE.parent / 'app/src/main/assets/runtime'
+ABIS = {'arm64-v8a': 'arm64', 'x86_64': 'x64'}
 ENTRY = 'node_modules/@deepseek-ai/dsh/lib/bin.js'
 VERSION = '0.3.0-rc.3'
 REGISTRY = 'https://registry.npmjs.org/'
@@ -115,34 +117,88 @@ def manifests(arch):
     return package, lock
 
 
+def install(node, path, cache, arch):
+    prefix = path / arch
+    prefix.mkdir()
+    package, lock = manifests(arch)
+    for name, obj in (('package.json', package), ('package-lock.json', lock)):
+        (prefix / name).write_bytes(json.dumps(obj, separators=(',', ':')).encode())
+    for key, meta in lock['packages'].items():
+        if key and not meta.get('optional'):
+            if not check_path(key).startswith('node_modules/') or meta.get('link'):
+                raise ValueError(key)
+            tarball(meta, cache)
+    subprocess.run([node, str(path / 'npm/bin/npm-cli.js'), 'ci', '--offline', '--ignore-scripts',
+                    '--omit=optional', '--omit=dev', '--no-bin-links', '--no-audit', '--no-fund',
+                    '--update-notifier=false', '--cache=' + str(cache), '--os=linux', '--libc=glibc',
+                    '--cpu=' + arch] + (['--force'] if os.name == 'nt' else []),
+                   env=isolated_env(path), cwd=prefix, check=True, timeout=600)
+    for name, version in package['dependencies'].items():
+        if json.loads((prefix / 'node_modules' / name / 'package.json').read_bytes())['version'] != version:
+            raise ValueError(name)
+    return prefix / 'node_modules'
+
+
+def payload(root):
+    result = {}
+    for path in root.rglob('*'):
+        if path.is_symlink():
+            raise ValueError(path)
+        if not path.is_file() or path.name.endswith(('.map', '.d.ts', '.d.mts', '.pdb')):
+            continue
+        name = path.relative_to(root).as_posix()
+        if name == '.package-lock.json' or name.startswith(('node-pty/prebuilds/win32-', 'node-pty/prebuilds/darwin-')):
+            continue
+        result['node_modules/' + check_path(name)] = path
+    return result
+
+
+def layers(roots, out):
+    trees = {abi: payload(root) for abi, root in roots.items()}
+    arm, x64 = trees.values()
+    common = arm.keys() & x64.keys()
+    if ENTRY not in common:
+        raise ValueError(ENTRY)
+    manifest = dict(schema=2, dshVersion=VERSION, nodeVersion='24.22.3', layers={})
+    for name, keys in [('base', common)] + [('engine-' + abi, tree.keys() - common) for abi, tree in trees.items()]:
+        archive = out / (name + '.zip')
+        with zipfile.ZipFile(archive, 'w') as z:
+            for key in sorted(keys):
+                if name == 'base':
+                    data = arm[key].read_bytes()
+                    if data != x64[key].read_bytes():
+                        raise ValueError('Unexpected ABI-dependent file: ' + key)
+                else:
+                    data = trees[name[7:]][key].read_bytes()
+                write(z, key, data)
+            if name == 'base':
+                write(z, 'NOTICES.txt', (HERE / 'NOTICES.txt').read_text('utf-8').encode())
+        with zipfile.ZipFile(archive) as z:
+            if z.testzip() or archive.stat().st_size >= 100 * 1024 * 1024:
+                raise ValueError(name)
+            entry = dict(asset=archive.name, bytes=archive.stat().st_size,
+                         uncompressedBytes=sum(i.file_size for i in z.infolist()),
+                         sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+            manifest['layers'][name] = entry
+            print(name, len(keys), entry)
+    (out / 'manifest.json').write_bytes((json.dumps(manifest, indent=2) + '\n').encode())
+
+
 def pack(work):
+    node = shutil.which('node')
+    if not node:
+        raise RuntimeError('Node 24 required')
     cache = work / 'cache'
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         path = Path(tmp)
-        with zipfile.ZipFile(path / 'npm.zip', 'w') as z:
-            for name, data in files(NPM, cache):
-                write(z, '.install/npm/' + name, data)
-        with zipfile.ZipFile(path / 'harness.zip', 'w') as z:
-            inputs = {}
-            for arch in ('arm64', 'x64'):
-                package, lock = manifests(arch)
-                for name, obj in (('package.json', package), ('package-lock.json', lock)):
-                    write(z, f'.install/{arch}/{name}', json.dumps(obj, separators=(',', ':')).encode())
-                for key, meta in lock['packages'].items():
-                    if key and not meta.get('optional'):
-                        if not check_path(key).startswith('node_modules/') or meta.get('link'):
-                            raise ValueError(key)
-                        inputs[cache_path(meta)] = meta
-            for rel, meta in sorted(inputs.items()):
-                write(z, '.install/cache/' + rel, tarball(meta, cache), compress=False)
-            write(z, 'NOTICES.txt', (HERE / 'NOTICES.txt').read_text('utf-8').encode())
-        for name in ('harness.zip', 'npm.zip'):
-            src = path / name
-            with zipfile.ZipFile(src) as z:
-                if z.testzip() or src.stat().st_size >= 100 * 1024 * 1024:
-                    raise ValueError(name)
-                print(name, len(z.infolist()), src.stat().st_size, hashlib.sha256(src.read_bytes()).hexdigest())
-            shutil.copyfile(src, DEST.with_name(name))
+        for name, data in files(NPM, cache):
+            target = path / 'npm' / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        layers({abi: install(node, path, cache, arch) for abi, arch in ABIS.items()}, path)
+        DEST.mkdir(exist_ok=True, parents=True)
+        for name in ['base.zip', *['engine-' + abi + '.zip' for abi in ABIS], 'manifest.json']:
+            shutil.copyfile(path / name, DEST / name)
 
 
 if __name__ == '__main__':

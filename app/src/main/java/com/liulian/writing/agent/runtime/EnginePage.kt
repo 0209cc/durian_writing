@@ -75,7 +75,7 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
                     LineButton({ h.verify(true) }, Modifier.weight(1f), idle && h.active) { Text("重启") }
                 }
             Secondary(
-                if (h.supported) "手机 Linux · npm 离线安装官方 DSH CLI，使用写作配置。请预留 1 GB。"
+                if (h.supported) "内置官方 DSH CLI 和写作配置。按设备架构离线解包并自检，建议预留 600 MB。"
                 else "此设备仅支持 QuickJS 轻量模式，不含 Linux 命令行。",
                 Modifier.padding(horizontal = 6.dp),
             )

@@ -14,9 +14,19 @@ import kotlinx.coroutines.*
 import org.json.JSONObject
 
 private const val release = "0.3.0-rc.3"
-internal const val archiveHash = "d237b1360a4d38836ab41d0b65ac08411bcca26cf0ef3a3094cacb0f7de44b9c"
-internal const val npmHash = "2e01b64d651d6f78b943111c6df4b64794b3129e7f721ae406f52a962fd75c14"
-private const val build = "$release-n24-npm-$archiveHash-$npmHash"
+internal data class RuntimeLayer(val asset: String, val hash: String, val bytes: Long, val expanded: Long)
+
+internal fun runtimeLayers(manifest: JSONObject, abi: String): List<RuntimeLayer> {
+    require(abi == "arm64-v8a" || abi == "x86_64")
+    require(manifest.getInt("schema") == 2 && manifest.getString("dshVersion") == release)
+    require(manifest.getString("nodeVersion") == "24.22.3")
+    return listOf("base", "engine-$abi").map { name ->
+        val layer = manifest.getJSONObject("layers").getJSONObject(name)
+        require(layer.getString("asset") == "$name.zip")
+        RuntimeLayer("runtime/$name.zip", layer.getString("sha256"), layer.getLong("bytes"),
+            layer.getLong("uncompressedBytes")).also { require(it.bytes > 0 && it.expanded > 0) }
+    }
+}
 private const val cli = "node_modules/@deepseek-ai/dsh/lib/bin.js"
 private val profileFiles = listOf("agent.mjs", "bridge.mjs", "openai.mjs", "book.mjs", "cordis.patch.yml", "package.json")
 private val turnDirectory = Regex("turn-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
@@ -56,9 +66,9 @@ internal fun installProblem(stage: String, cause: Exception): String = when {
     cause is InstallExit && cause.code == 159 ->
         "系统限制了本机引擎运行（SIGSYS 159）。请先使用轻量模式，并反馈引擎日志。"
     stage.startsWith("自检") -> "运行时未通过自检，请查看日志。"
-    stage.startsWith("Linux") -> "npm 离线安装失败，请检查空间或查看日志。"
+    stage.startsWith("验证") -> "内置引擎包校验失败，请重新获取安装包。"
     stage.startsWith("校验") -> "官方 DSH 版本核验失败，未切换环境。"
-    stage.startsWith("清理") -> "未能清理临时安装文件，请重试。"
+    stage.startsWith("空间") -> "可用空间不足，请清理空间后再安装。"
     stage.startsWith("写入") -> "写作配置写入失败，请检查存储空间。"
     else -> "安装失败，请检查可用空间后重试。"
 }
@@ -83,8 +93,15 @@ internal class Harness(private val app: Application, private val scope: Coroutin
     private val installed = File(root, "current")
     private val previous = File(root, "previous")
     private val staging = File(root, "staging")
-    val supported = native.canExecute()
-    val installSize = engineMB(if (supported) BuildConfig.HARNESS_BYTES else BuildConfig.EMBEDDED_BYTES)
+    private val abi = android.os.Build.SUPPORTED_64_BIT_ABIS.firstOrNull { it == "arm64-v8a" || it == "x86_64" }
+    val supported = native.canExecute() && abi != null
+    private val build = "$release-$abi-${BuildConfig.RUNTIME_ID}"
+    private val layers by lazy {
+        val manifest = app.assets.open("runtime/manifest.json").bufferedReader().use { JSONObject(it.readText()) }
+        runtimeLayers(manifest, checkNotNull(abi))
+    }
+    private val installBytes by lazy { if (supported) layers.sumOf { it.expanded } + BuildConfig.BRIDGE_BYTES else BuildConfig.EMBEDDED_BYTES }
+    val installSize get() = engineMB(installBytes)
     var installFraction by mutableStateOf<Float?>(null)
         private set
 
@@ -94,7 +111,7 @@ internal class Harness(private val app: Application, private val scope: Coroutin
     }
     var show by mutableStateOf(!prefs.getBoolean("seen", false))
     val version = release
-    val fingerprint = archiveHash.take(8)
+    val fingerprint = BuildConfig.RUNTIME_ID.take(8)
     var autoStart by mutableStateOf(prefs.getBoolean("enabled", false))
         private set
 
@@ -263,13 +280,25 @@ internal class Harness(private val app: Application, private val scope: Coroutin
         val buffer = ByteArray(64 * 1024)
         var expanded = 0L
         var reported = 0L
-        reportInstall(0L, BuildConfig.HARNESS_BYTES)
-        for ((asset, hash) in listOf("harness.zip" to archiveHash, "npm.zip" to npmHash)) {
+        progress = "空间检查"
+        check(staging.usableSpace >= installBytes + 160L * 1024 * 1024)
+        for ((asset, hash, bytes, size) in layers) {
+            progress = "验证内置引擎 · $abi"
+            log("验证 · $asset")
             val digest = MessageDigest.getInstance("SHA-256")
+            var read = 0L
             DigestInputStream(app.assets.open(asset), digest).use {
-                while (it.read(buffer) >= 0) currentCoroutineContext().ensureActive()
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val n = it.read(buffer)
+                    if (n < 0) break
+                    read += n
+                }
             }
+            check(read == bytes)
             check(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == hash)
+            val limit = expanded + size
+            reportInstall(expanded, installBytes)
             ZipInputStream(app.assets.open(asset).buffered()).use { zip ->
                 while (true) {
                     currentCoroutineContext().ensureActive()
@@ -282,63 +311,49 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                             val n = zip.read(buffer)
                             if (n < 0) break
                             expanded += n
-                            check(expanded <= BuildConfig.HARNESS_BYTES)
+                            check(expanded <= limit)
                             output.write(buffer, 0, n)
                             if (expanded - reported >= 250_000) {
-                                reportInstall(expanded, BuildConfig.HARNESS_BYTES)
+                                reportInstall(expanded, installBytes)
                                 reported = expanded
                             }
                         }
                     }
                 }
             }
+            check(expanded == limit)
         }
-        val tools = File(staging, ".install")
-        val arch = when (android.os.Build.SUPPORTED_64_BIT_ABIS.firstOrNull()) {
-            "x86_64" -> "x64"
-            "arm64-v8a" -> "arm64"
-            else -> error("Unsupported Linux architecture")
-        }
-        for (name in listOf("package.json", "package-lock.json")) File(tools, "$arch/$name").copyTo(File(staging, name))
-        installFraction = null
-        progress = "Linux · npm ci 正在安装官方 DSH"
-        val npm = listOf(".install/npm/bin/npm-cli.js", "ci", "--offline", "--ignore-scripts", "--omit=optional",
-            "--omit=dev", "--no-bin-links", "--no-audit", "--no-fund", "--update-notifier=false", "--cache=.install/cache")
-        withTimeout(300_000) { installCommand(npm) }
-        progress = "校验 DSH CLI 版本"
-        withTimeout(45_000) { installCommand(listOf(cli, "--version"), release) }
-        progress = "清理离线安装材料"
-        check(tools.isDirectDirectoryIn(staging))
-        check(tools.deleteRecursively())
-        check(File(staging, "package-lock.json").delete())
         progress = "写入 DSH 写作配置"
-        check(expanded + copyBridge(staging) == BuildConfig.HARNESS_BYTES)
+        check(expanded + copyBridge(staging) == installBytes)
+        reportInstall(installBytes, installBytes)
+        installFraction = null
+        progress = "校验 DSH CLI 版本"
+        withTimeout(45_000) { verifyCli() }
     }
 
-    private suspend fun installCommand(args: List<String>, expected: String? = null) = coroutineScope {
-        val command = listOf("--jitless", "--v8-pool-size=1") + args
+    private suspend fun verifyCli() = coroutineScope {
+        val command = listOf("--jitless", "--v8-pool-size=1", cli, "--version")
         terminal("$ node ${command.joinToString(" ")}")
         val builder = nodeProcess(staging, command)
-        builder.environment()["HOME"] = File(staging, ".install").path
+        builder.environment()["HOME"] = staging.path
         val process = builder.redirectErrorStream(true).start()
         val killer = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
             try { awaitCancellation() } finally { process.destroyForcibly() }
         }
         try {
             process.outputStream.close()
-            var verified = expected == null
+            var verified = false
             process.inputStream.bufferedReader().useLines { lines ->
                 for (line in lines) {
                     ensureActive()
-                    if (line.trim() == expected) verified = true
-                    if (line.startsWith("npm error")) terminal(cliLogLine(line, stderr = true))
+                    if (line.trim() == release) verified = true
                 }
             }
             val exit = process.waitFor()
             terminal("[exit $exit]")
             if (exit != 0) throw InstallExit(exit)
             check(verified)
-            if (expected != null) terminal("DSH CLI · $expected")
+            terminal("DSH CLI · $release")
         } finally {
             withContext(NonCancellable) { killer.cancelAndJoin() }
         }
@@ -662,13 +677,13 @@ internal fun HarnessDialog(vm: Notebook) {
                         !h.supported && !h.available -> "此设备可安装内嵌 DSH（${h.installSize}），使用 QuickJS 运行。"
                         h.active -> "环境已就绪 · 本机运行\n${h.status}"
                         h.available -> "本地环境已安装，当前使用轻量模式。"
-                        else -> "在手机 Linux 环境用 npm 离线安装官方 DSH ${h.version}。安装材料 ${h.installSize}，请预留 1 GB。"
+                        else -> "离线解包内置的官方 DSH ${h.version}，无需下载依赖。解包内容 ${h.installSize}，建议预留 600 MB。"
                     },
                     style = MaterialTheme.typography.titleSmall,
                 )
                 if (installing) InkProgress(Modifier.fillMaxWidth(), h.installFraction?.let { { it } })
                 if (h.problem.isNotBlank()) Text(h.problem, color = MaterialTheme.colorScheme.error)
-                Text("AI 需联网并自备密钥。发送时按需提供书稿。")
+                Text("AI 需联网，登录账号或配置模型后可用。发送时按需提供书稿。")
                 Text("可在「我的 → 本机引擎」切换。", style = MaterialTheme.typography.bodySmall)
                 if (h.available && !installing) LineButton(h::install, enabled = !vm.busy) { Text("重新安装并自检") }
             }
