@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -26,6 +27,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private val sections = listOf("设定", "架构", "蓝图", "情节")
 private val guides =
@@ -317,7 +322,7 @@ internal fun CastTimeline(book: Book, view: StoryView, save: (Book) -> Unit, too
 }
 
 @Composable
-internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, tools: PlanTools? = null) {
+internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, locate: (ThreadNote) -> Unit) {
     var editId by rememberSaveable(book.id) { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableIntStateOf(0) }
     val data = book.story
@@ -329,7 +334,7 @@ internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, tools: P
                 1 -> dueNotes
                 2 -> later
                 3 -> resolvedNotes
-                else -> dueNotes + later + resolvedNotes
+                else -> view.threads.sortedByDescending { it.createdAt }
             }
         }
     fun commit(list: List<ThreadNote>) {
@@ -338,8 +343,6 @@ internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, tools: P
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
-            if (tools != null) tools.header()
-            RecordHeading("伏笔追踪", "埋下伏笔", { editId = "" })
             RecordFilters(
                 listOf(
                     "全部 ${view.threads.size}",
@@ -360,54 +363,68 @@ internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, tools: P
                         3 -> "暂无回收记录"
                         else -> "还没有伏笔"
                     },
-                    if (filter == 0) "记下线索和回收条件。目标章还没写到，也可以直接填章号。" else "切换到「全部」查看其他伏笔。",
+                    if (filter == 0) "在正文中长按选中文字，点「新建伏笔」。" else "切换到「全部」查看其他伏笔。",
                 )
-            } else
-                Text(
-                    if (view.wholeBook) "共 ${book.chapters.size} 章，按目录末章统计到期情况。"
-                    else "截至第 ${book.current + 1} 章，${dueNotes.size} 条线索到期或逾期。",
-                    Modifier.padding(vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            }
         }
         items(entries, key = { it.id }) { note ->
-            val target = view.target(note)?.let { " · 计划第 $it 章回收" }.orEmpty()
-            val origin = view.index(note.chapterId)?.let { "第 ${it + 1} 章埋设" } ?: "全书"
-            val caption = origin + target
-            val status = view.status(note)
-            val icon =
-                when {
-                    view.resolved(note) -> InkIcon.CircleCheck
-                    view.due(note) -> InkIcon.History
-                    else -> InkIcon.Bookmark
-                }
-            RecordEntry(
-                icon,
-                status,
-                caption,
-                note.text,
-                urgent = view.due(note),
-                edit = { editId = note.id },
-                copy =
-                    if (tools == null) null
-                    else {
-                        {
-                            val title = note.text.lineSequence().first().take(24).dropLastWhile { it.isHighSurrogate() }
-                            tools.makeCard(title, "$caption\n$status\n${note.text}")
-                        }
-                    },
-            )
+            val chapter = view.index(note.chapterId)?.let { book.chapters[it] }
+            ThreadRow(note, chapter, view, edit = { editId = note.id }, locate = { locate(note) })
         }
     }
     editId?.let { id ->
-        val exists = id.isNotEmpty()
-        val entry = remember(id) { if (exists) data.threads.find { it.id == id } else ThreadNote("") } ?: return@let
-        ThreadEditor(book, view, entry, exists, { editId = null }, { commit(data.threads - entry) }) { value ->
+        val entry = data.threads.find { it.id == id } ?: return@let
+        ThreadEditor(book, view, entry, true, { editId = null }, { commit(data.threads - entry) }) { value ->
             filter = 0
-            commit((data.threads - entry) + value)
+            commit(data.threads.map { if (it.id == id) value else it })
         }
     }
+}
+
+private val threadTime = DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm", Locale.ROOT)
+
+@Composable
+private fun ThreadRow(note: ThreadNote, chapter: Chapter?, view: StoryView, edit: () -> Unit, locate: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val anchored = chapter != null && note.locatedIn(chapter)
+    val time = remember(note.createdAt) {
+        if (note.createdAt > 0L) Instant.ofEpochMilli(note.createdAt).atZone(ZoneId.systemDefault()).format(threadTime)
+        else ""
+    }
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "编辑伏笔", onClick = edit)
+        .padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(InkIcon.Pencil, null, Modifier.padding(top = 3.dp).size(16.dp), c.onSurfaceVariant)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(note.text, style = type.titleMedium, fontFamily = LocalWritingFont.current,
+                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (note.remark.isNotBlank()) Text(note.remark, style = type.bodyMedium,
+                maxLines = 4, overflow = TextOverflow.Ellipsis)
+            if (note.source.isNotEmpty()) {
+                val link = if (anchored) Modifier.clickable(role = Role.Button, onClickLabel = "定位原文", onClick = locate)
+                    else Modifier
+                Surface(shape = RoundedCornerShape(9.dp), color = c.onSurface.copy(alpha = .055f)) {
+                    Row(Modifier.fillMaxWidth().then(link).heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(note.source, Modifier.weight(1f), style = type.bodyMedium, color = c.onSurfaceVariant,
+                            maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        if (anchored) Icon(InkIcon.ChevronRight, null, Modifier.size(18.dp), c.onSurfaceVariant)
+                    }
+                }
+                if (!anchored) Hint("原文已移除，仅保留摘录")
+            }
+            if (view.resolved(note) || view.target(note) != null) {
+                val status = if (view.resolved(note) || view.due(note)) view.status(note) else "计划第 ${view.target(note)} 章回收"
+                Text(status, style = type.labelMedium, color = if (view.due(note)) c.tertiary else c.onSurfaceVariant)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(chapter?.title ?: "全书", Modifier.weight(1f), style = type.bodySmall, color = c.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (time.isNotEmpty()) Text(time, style = type.bodySmall, color = c.onSurfaceVariant)
+            }
+        }
+    }
+    HorizontalDivider(color = c.outlineVariant.copy(alpha = .55f))
 }
 
 @Composable
@@ -421,12 +438,15 @@ internal fun ThreadEditor(
         var number by rememberSaveable { mutableStateOf(view.target(entry)?.toString().orEmpty()) }
         var resolved by rememberSaveable { mutableStateOf(entry.resolvedId) }
         var text by rememberSaveable { mutableStateOf(entry.text) }
+        var remark by rememberSaveable { mutableStateOf(entry.remark) }
         var picker by rememberSaveable { mutableStateOf("") }
         val custom = if (due != null) null else number.toIntOrNull()?.takeIf { it > start }
         val invalid = due == null && number.isNotEmpty() && custom == null
         val done = view.index(resolved)
         Sheet(if (exists) "编辑伏笔" else "埋下伏笔", close) {
-            Field("线索与回收条件", text, { text = it }, true)
+            Field("伏笔标题", text, { text = it }, multiline = entry.source.isEmpty())
+            Field("备注（选填）", remark, { remark = it }, true)
+            if (entry.source.isNotEmpty()) Hint("原文：${entry.source}", 4)
             PaperField(
                 number,
                 {
@@ -463,7 +483,8 @@ internal fun ThreadEditor(
             }
             if (entry.resolvedId != null && resolved != entry.resolvedId) Hint("保存后会替换原回收记录。")
             SaveActions(exists, text.isNotBlank() && !invalid, remove) {
-                val value = entry.copy(text = text.trim(), dueId = due, dueChapter = custom, resolvedId = resolved)
+                val value = entry.copy(text = text.trim(), remark = remark.trim(), dueId = due, dueChapter = custom,
+                    resolvedId = resolved, createdAt = if (exists) entry.createdAt else System.currentTimeMillis())
                 save(value)
             }
         }

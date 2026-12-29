@@ -20,12 +20,12 @@ internal class EditorSession(var book: Book, var publish: (Book) -> Unit) {
         publish(next)
     }
 
-    fun update(id: String, change: (Chapter) -> Chapter) {
+    fun update(id: String, selection: TextRange? = null, change: (Chapter) -> Chapter) {
         val index = book.chapters.indexOfFirst { it.id == id }
         if (index < 0) return
         val chapters = book.chapters.toMutableList()
         chapters[index] = change(chapters[index])
-        emit(book.copy(chapters = chapters))
+        emit(book.copy(chapters = chapters, story = book.story.reanchor(book.chapters[index], chapters[index], selection)))
     }
 
     fun replace(buffer: EditorBuffer, id: String, batch: DraftBatch): Boolean {

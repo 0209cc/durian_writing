@@ -100,6 +100,8 @@ internal fun Editor(
         var shortcuts by remember { mutableStateOf(shortcutStore.read()) }
         var editingShortcut by rememberSaveable { mutableStateOf<String?>(null) }
         var panel by rememberSaveable { mutableStateOf<EditorPanel?>(null) }
+        val notebook = LocalNotebook.current
+        var pendingThread by rememberSaveable(book.id) { mutableStateOf(notebook?.pendingThreadId) }
         // 临时排版只属于本次面板和当前章节，不随配置变化或关闭面板保留。
         var previewInput by remember(panel, chapter.id) { mutableStateOf<WritingInput?>(null) }
         val input = previewInput ?: savedInput
@@ -141,6 +143,18 @@ internal fun Editor(
             } else {
             val searching = panel == EditorPanel.Find
             var highlight by remember(searching) { mutableStateOf<TextRange?>(null) }
+            val threads = remember(book.story.threads, chapter.id, chapter.body) {
+                book.story.threads.filter { it.locatedIn(chapter) }
+            }
+            LaunchedEffect(pendingThread, chapter.id) {
+                val id = pendingThread ?: return@LaunchedEffect
+                val note = threads.find { it.id == id } ?: return@LaunchedEffect
+                // 只滚到摘录起点，不弹出键盘，也不让接下来的输入替换整段原文。
+                buffer.edit(buffer.value.copy(selection = TextRange(note.start), composition = null))
+                highlight = TextRange(note.start, note.end)
+                pendingThread = null
+                notebook?.pendingThreadId = null
+            }
             var selectionStart by rememberSaveable { mutableIntStateOf(0) }
             var selectionEnd by rememberSaveable { mutableIntStateOf(0) }
             val open: (EditorPanel) -> Unit = { target ->
@@ -164,9 +178,10 @@ internal fun Editor(
             fun commit(change: () -> Unit) {
                 val current = session.chapter
                 if (current.finalized || current.id != chapter.id || current.body != buffer.value.text || current.marks != buffer.marks) return
+                val selection = buffer.value.selection
                 change()
                 if (current.body != buffer.value.text || current.marks != buffer.marks) {
-                    session.update(chapter.id) { it.copy(body = buffer.value.text, marks = buffer.marks) }
+                    session.update(chapter.id, selection) { it.copy(body = buffer.value.text, marks = buffer.marks) }
                 }
             }
             val revise: (TextFieldValue) -> Unit = { next ->
@@ -328,7 +343,9 @@ internal fun Editor(
                         if (!clip.isNullOrEmpty()) replace(clip)
                         else Toast.makeText(context, "剪贴板没有可粘贴的文字", Toast.LENGTH_SHORT).show()
                     }
-                    "clue" -> open(EditorPanel.NewClue)
+                    "clue" -> if (value.text.substring(range.min, range.max).isBlank()) {
+                        Toast.makeText(context, "请先选中一段正文", Toast.LENGTH_SHORT).show()
+                    } else open(EditorPanel.NewClue)
                     "clear" -> commit { buffer.style(null) }
                 }
             }
@@ -439,6 +456,7 @@ internal fun Editor(
                                 readOnly = chapter.finalized,
                                 visualTransformation = transformation,
                                 onValueChange = { next ->
+                                    if (!searching) highlight = null
                                     if (searching && next.selection != buffer.value.selection) close()
                                     if (chapter.finalized) revise(next)
                                     else commit { buffer.type(next, input, paste?.consumePaste() == true) }
@@ -447,7 +465,10 @@ internal fun Editor(
                                     Modifier.align(Alignment.CenterHorizontally)
                                         .fillMaxWidth(input.widthPercent / 100f)
                                         .focusRequester(requester)
-                                        .onFocusChanged { bodyFocused = it.isFocused }
+                                        .onFocusChanged {
+                                            bodyFocused = it.isFocused
+                                            if (it.isFocused && !searching) highlight = null
+                                        }
                                         .filterTextContextMenuComponents { buffer.value.selection.collapsed }
                                         .onGloballyPositioned { origin = it.positionInRoot() }
                                         .heightIn(min = with(LocalDensity.current) {
@@ -455,6 +476,7 @@ internal fun Editor(
                                         })
                                         .padding(bottom = tail)
                                         .inlinePortraits(marked, faces, bodyScroll, fieldLayout, headerHeight)
+                                        .threadWaves(threads, marked.display, bodyScroll, fieldLayout, headerHeight, colors.tertiary)
                                         .semantics { contentDescription = "章节正文" },
                                 onTextLayout = { fieldLayout.value = it },
                                 textStyle = style,
@@ -545,14 +567,16 @@ internal fun Editor(
             when (panel) {
                 EditorPanel.NewClue -> {
                     val entry = remember {
-                        val value = toolValue()
-                        ThreadNote(value.text.substring(value.selection.min, value.selection.max), chapterId = chapter.id)
+                        chapter.threadFromSelection(toolValue().selection)
                     }
-                    ThreadEditor(book, StoryView(book), entry, false, close) { note ->
+                    if (entry == null) LaunchedEffect(Unit) { close() }
+                    else ThreadEditor(book, StoryView(book), entry, false, close) { note ->
                         val current = session.book
-                        onBook(current.copy(story = current.story.copy(threads = current.story.threads + note)))
                         close()
-                        Toast.makeText(context, "已加入本章伏笔", Toast.LENGTH_SHORT).show()
+                        if (note.locatedIn(current.chapter) && current.chapter.body.startsWith(note.source, note.start)) {
+                            onBook(current.copy(story = current.story.copy(threads = current.story.threads + note)))
+                            Toast.makeText(context, "已加入本章伏笔", Toast.LENGTH_SHORT).show()
+                        } else Toast.makeText(context, "正文已变化，请重新选择", Toast.LENGTH_SHORT).show()
                     }
                 }
                 EditorPanel.Workspace ->
@@ -696,7 +720,13 @@ internal fun Editor(
                     onAsk(it)
                 }
             }
-        if (panel == EditorPanel.Clues) BookDetail("伏笔管理", book, close) { Threads(book, StoryView(book), onBook) }
+        if (panel == EditorPanel.Clues) BookDetail("伏笔管理", book, close) {
+            Threads(book, StoryView(book), onBook) { note ->
+                close()
+                note.chapterId?.let(session::select)
+                pendingThread = note.id
+            }
+        }
     }
 
 // 无论有没有头像都让正文和头像层共用滚动位置

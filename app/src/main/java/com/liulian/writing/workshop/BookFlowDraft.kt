@@ -206,8 +206,8 @@ internal data class BookFlowDraft(
                 setting,
                 sections(outlineParts + FlowPart.Threads),
                 cast,
-                linesOf(this[FlowPart.Threads]).map { ThreadNote(it) },
-                world,
+                // 建书阶段只有规划，尚无可标记的原文；故事线保留在总纲中。
+                knowledge = world,
             )
         val blurb =
             this[FlowPart.Arc].lineSequence().firstOrNull { it.startsWith("简介：") }?.removePrefix("简介：")

@@ -257,7 +257,8 @@ class WorkspaceTest {
             onNodeWithText("角色").performClick()
             onNodeWithText("记录变化").assertIsDisplayed()
             onNodeWithText("伏笔").performScrollTo().performClick()
-            onNodeWithText("埋下伏笔").assertIsDisplayed()
+            onNodeWithText("埋下伏笔").assertDoesNotExist()
+            onNodeWithText("在正文中长按选中文字，点「新建伏笔」。").assertIsDisplayed()
             onNodeWithText("情节").performScrollTo().performClick()
             onNode(hasSetTextAction()).assertTextContains("奇怪的船")
             Unit

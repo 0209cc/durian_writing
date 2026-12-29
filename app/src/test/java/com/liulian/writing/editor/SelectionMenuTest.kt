@@ -94,9 +94,32 @@ class SelectionMenuTest {
     }
 
     @Test
+    fun threadExcerptReturnsToOriginalChapterWithoutSelectingText() = with(compose) {
+        val vm = open()
+        onNodeWithText("新建伏笔").performClick()
+        onNode(hasSetTextAction() and hasText("青山") and hasAnyAncestor(isDialog())).performTextReplacement("故乡的轮廓")
+        onNode(hasSetTextAction() and hasText("备注（选填）")).performTextInput("次章写雨")
+        onNodeWithText("保存").performScrollTo().performClick()
+        onNodeWithContentDescription("章节目录").performClick()
+        onNodeWithText("新建章节").performClick()
+        onNodeWithText("第二章").assertIsDisplayed()
+        onNodeWithContentDescription("返回").performClick()
+        onNodeWithText("伏笔").performScrollTo().performClick()
+        onNodeWithText("故乡的轮廓").assertIsDisplayed()
+        onNodeWithText("次章写雨").assertIsDisplayed()
+        captureScreen("thread-list")
+        onNodeWithText("青山").performClick()
+        body.assertTextContains("雨后青山如黛").assertIsNotFocused()
+        body.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.TextSelectionRange, TextRange(2)))
+        runOnIdle { assertEquals(null, vm.pendingThreadId) }
+        captureScreen("thread-location")
+        Unit
+    }
+
+    @Test
     @Config(qualifiers = "zh-rCN-w320dp-h560dp-night-xhdpi")
     fun compactMenuEditsOnlySelectedTextAndSeedsClue() = with(compose) {
-        open()
+        val vm = open()
         for (label in listOf("剪切", "复制", "粘贴", "全选", "新建伏笔", "标记")) {
             onNodeWithText(label).assertIsDisplayed().assertHasClickAction()
         }
@@ -116,7 +139,18 @@ class SelectionMenuTest {
         onNodeWithText("选中 4 字", substring = true).assertExists()
         onNodeWithText("新建伏笔").performClick()
         onNodeWithText("标记").assertDoesNotExist()
-        onNode(hasSetTextAction() and hasText("青山如黛") and hasAnyAncestor(isDialog())).assertExists()
+        onNode(hasSetTextAction() and hasText("青山如黛") and hasAnyAncestor(isDialog())).performTextReplacement("山色")
+        onNode(hasSetTextAction() and hasText("备注（选填）")).performTextInput("次章写雨")
+        onNodeWithText("保存").performScrollTo().performClick()
+        runOnIdle {
+            val note = vm.book.story.threads.single()
+            assertEquals("山色", note.text)
+            assertEquals("青山如黛", note.source)
+            assertEquals("次章写雨", note.remark)
+            assertEquals(0, note.start)
+            assertEquals(4, note.end)
+            assertEquals(true, note.createdAt > 0L)
+        }
         Unit
     }
 }

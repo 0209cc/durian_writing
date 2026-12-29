@@ -238,9 +238,11 @@ data class Library(
         )
             return select(next)
         if (prior != null && ch.body == prior.body && ch.title == prior.title) return select(next)
+        // 版本恢复等操作可能不经过 EditorSession。
+        val story = if (prior != null && book.story === next.story) next.story.reanchor(prior, ch) else next.story
         val updated =
             select(
-                next.copy(chapters = next.chapters.toMutableList().apply { set(next.current, ch.copy(modified = now)) })
+                next.copy(story = story, chapters = next.chapters.toMutableList().apply { set(next.current, ch.copy(modified = now)) })
             )
         val delta = ch.body.editorCount().toLong() - (prior?.body?.editorCount() ?: 0)
         if (delta == 0L) return updated

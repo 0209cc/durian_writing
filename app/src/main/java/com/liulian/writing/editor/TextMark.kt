@@ -110,9 +110,7 @@ internal fun List<TextMark>.afterFormat(old: String, next: String): List<TextMar
     }
 }
 
-internal fun List<TextMark>.afterEdit(old: String, next: String, selection: TextRange? = null): List<TextMark> {
-    if (isEmpty() || old == next) return this
-    if (next.isEmpty()) return emptyList()
+internal fun editedRange(old: String, next: String, selection: TextRange?): TextRange {
     val delta = next.length - old.length
     var start = 0
     var end = old.length
@@ -128,6 +126,16 @@ internal fun List<TextMark>.afterEdit(old: String, next: String, selection: Text
         while (end > start && end + delta > start && old[end - 1] == next[end + delta - 1]) end--
         if (old.getOrNull(end)?.isLowSurrogate() == true) end++
     }
+    return TextRange(start, end)
+}
+
+internal fun List<TextMark>.afterEdit(old: String, next: String, selection: TextRange? = null): List<TextMark> {
+    if (isEmpty() || old == next) return this
+    if (next.isEmpty()) return emptyList()
+    val delta = next.length - old.length
+    val range = editedRange(old, next, selection)
+    val start = range.start
+    val end = range.end
     return buildList {
         for (part in this@afterEdit) {
             if (part.start < start) addRun(part.copy(end = minOf(start, part.end)))

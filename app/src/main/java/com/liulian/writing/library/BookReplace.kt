@@ -38,6 +38,7 @@ internal data class DraftBatch(val changes: Map<String, DraftChange>) {
     fun applyTo(book: Book, forward: Boolean, backup: Boolean = false): Book? {
         val now = System.currentTimeMillis()
         var applied = 0
+        var story = book.story
         val chapters =
             book.chapters.map { chapter ->
                 val patch = changes[chapter.id] ?: return@map chapter
@@ -47,9 +48,11 @@ internal data class DraftBatch(val changes: Map<String, DraftChange>) {
                 applied++
                 val base = if (backup) chapter.snapshot("批量替换前") else chapter
                 base.copy(body = if (forward) patch.after else patch.before, modified = now,
-                    marks = if (forward) patch.afterMarks else patch.beforeMarks)
+                    marks = if (forward) patch.afterMarks else patch.beforeMarks).also {
+                    story = story.reanchor(chapter, it)
+                }
             }
-        return if (applied == 0 || applied != changes.size) null else book.copy(chapters = chapters)
+        return if (applied == 0 || applied != changes.size) null else book.copy(chapters = chapters, story = story)
     }
 }
 

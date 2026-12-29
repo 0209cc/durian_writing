@@ -51,7 +51,7 @@ internal fun Catalog(
             },
             actions = {
                 if (tab == 0) TextButton(onClick = { open(Page.ChapterPlans) }) { Text("章纲") }
-                else IconButton(onClick = { panel = "cards" }) { Icon(InkIcon.Search, "搜索卡片") }
+                else if (tab != 4) IconButton(onClick = { panel = "cards" }) { Icon(InkIcon.Search, "搜索卡片") }
             },
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -258,7 +258,11 @@ internal fun Catalog(
                         1 -> Outline(book, 1, vm::edit, tools, ask)
                         2 -> Outline(book, 3, vm::edit, tools, ask)
                         3 -> CastTimeline(book, view, vm::edit, tools)
-                        4 -> Threads(book, view, vm::edit, tools)
+                        4 -> Threads(book, view, vm::edit) { note ->
+                            note.chapterId?.let(session::select)
+                            vm.pendingThreadId = note.id
+                            open(Page.Editor)
+                        }
                     }
                 }
                 if (panel == "cards")

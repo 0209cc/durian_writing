@@ -25,6 +25,12 @@ data class ThreadNote(
     val id: String = uid(),
     // 手填章号按目录序号提醒，不创建占位章；从目录选择的目标则跟随章节 ID。
     val dueChapter: Int? = null,
+    val remark: String = "",
+    val createdAt: Long = 0L,
+    // 原文快照不随改稿变化。位置是当前正文未排版的 UTF-16 半开区间；旧记录没有定位信息。
+    val source: String = "",
+    val start: Int = -1,
+    val end: Int = -1,
 ) {
     fun targetId(chapters: List<Chapter>): String? = dueId ?: dueChapter?.let { chapters.getOrNull(it - 1)?.id }
 }
@@ -87,6 +93,11 @@ fun Story.json(): JSONObject =
                     .put("dueId", it.dueId)
                     .put("dueChapter", it.dueChapter)
                     .put("resolvedId", it.resolvedId)
+                    .apply {
+                        if (it.remark.isNotEmpty()) put("remark", it.remark)
+                        if (it.createdAt > 0) put("createdAt", it.createdAt)
+                        if (it.source.isNotEmpty()) put("source", it.source).put("start", it.start).put("end", it.end)
+                    }
             },
         )
         .put(
@@ -123,6 +134,8 @@ fun parseStory(o: JSONObject?, remap: Map<String, String>): Story {
             else ThreadNote(
                 row.getString("text"), chapter, row.ref("dueId"), row.ref("resolvedId"), row.key(),
                 row.optString("dueChapter").toIntOrNull()?.takeIf { it > 0 && row.isNull("dueId") },
+                remark = row.optString("remark"), createdAt = row.optLong("createdAt"),
+                source = row.optString("source"), start = row.optInt("start", -1), end = row.optInt("end", -1),
             )
         },
         rows("knowledge") { row ->
