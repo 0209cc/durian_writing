@@ -117,10 +117,22 @@ private fun ChatContent(
     }
     var preview by remember(chat.id) { mutableStateOf<AttachmentPreview?>(null) }
     preview?.let { (file, draft) ->
+        fun save() {
+            preview = null
+            download(file)
+        }
+        fun changeDraft() {
+            if (current() && !vm.busy) {
+                if (draft) vm.detach(file) else vm.attach(file)
+            }
+            preview = null
+        }
+        if (file.kind == "image") {
+            ChatImagePreview(file, close = { preview = null }, download = ::save, reuse = if (draft || vm.busy) null else ::changeDraft)
+            return@let
+        }
         PaperSheet(file.name, { preview = null }) {
-            if (file.kind == "image") AttachmentImage(file, Modifier.fillMaxWidth().height(320.dp), expanded = true)
-            if (draft) Secondary(vm.route.attachmentNotice(chat.files))
-            else if (file.kind != "image") Secondary(file.summary)
+            Secondary(if (draft) vm.route.attachmentNotice(chat.files) else file.summary)
             if (file.text.isNotEmpty())
                 SelectionContainer {
                     Text(
@@ -135,28 +147,10 @@ private fun ChatContent(
             if (!file.canSave) Secondary("此备份没有原件，无法另存。需要原件时请重新选择文件。")
             else if (file.kind != "inline") Secondary("另存为会复制原件，包括其中可能含有的隐私信息。")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LineButton(
-                    {
-                        if (current() && !vm.busy) {
-                            if (draft) vm.detach(file) else vm.attach(file)
-                        }
-                        preview = null
-                    },
-                    Modifier.weight(1f),
-                    !vm.busy,
-                ) {
+                LineButton(::changeDraft, Modifier.weight(1f), !vm.busy) {
                     Text(if (draft) "移除附件" else "加入本轮")
                 }
-                if (file.canSave)
-                    InkButton(
-                        {
-                            preview = null
-                            download(file)
-                        },
-                        Modifier.weight(1f),
-                    ) {
-                        Text("另存为")
-                    }
+                if (file.canSave) InkButton(::save, Modifier.weight(1f)) { Text("另存为") }
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.liulian.writing
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -11,18 +12,66 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
-private val changedLine = Regex("""^[ \t]*([+＋\-−－]).*""", RegexOption.MULTILINE)
+internal data class ChangeBlock(val sign: Char?, val body: String)
 
-// 只给原文加色，不删差异符号、不改换行，便于选中复制。
-internal fun changeDetails(details: String, colors: ColorScheme) = buildAnnotatedString {
-    append(details)
-    for (line in changedLine.findAll(details)) {
-        val color = if (line.groupValues[1].first() in "+＋") colors.primary else colors.error
-        addStyle(SpanStyle(color = color), line.range.first, line.range.last + 1)
+// 仅合并展示，原始回执、书稿缩进和用于断点续答的差异记录保持不变。
+internal fun changeBlocks(details: String): List<ChangeBlock> = buildList {
+    var sign: Char? = null
+    val body = StringBuilder()
+    fun flush() {
+        if (body.isNotEmpty() || sign != null) add(ChangeBlock(sign, body.toString().ifEmpty { "空行" }))
+        body.clear()
+    }
+    for (raw in details.lineSequence()) {
+        val line = raw.trimStart(' ', '\t')
+        val mark = when (line.firstOrNull()) {
+            '+', '＋' -> '+'
+            '-', '−', '－' -> '-'
+            else -> null
+        }
+        if (mark != sign) {
+            flush()
+            sign = mark
+        }
+        val value = if (mark == null) raw else line.drop(1).removePrefix(" ")
+        if (value.isBlank()) continue
+        if (body.isNotEmpty()) body.append('\n')
+        body.append(value)
+    }
+    flush()
+}
+
+@Composable
+private fun ChangeDetails(details: String) {
+    val colors = MaterialTheme.colorScheme
+    val night = LocalMist.current.night
+    val added = if (night) Color(0xFF88D8AF) else Color(0xFF186044)
+    val removed = if (night) Color(0xFFFFAB9D) else Color(0xFF9D392D)
+    val type = MaterialTheme.typography
+    val blocks = remember(details) { changeBlocks(details) }
+    Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 6.dp), Arrangement.spacedBy(3.dp)) {
+        for ((sign, body) in blocks) {
+            if (sign == null) {
+                Text(body, Modifier.padding(horizontal = 4.dp, vertical = 2.dp), color = colors.onSurfaceVariant,
+                    style = type.labelLarge, lineHeight = 19.sp)
+                continue
+            }
+            val accent = if (sign == '+') added else removed
+            val fill = accent.copy(alpha = .085f).compositeOver(colors.surface)
+            Row(Modifier.fillMaxWidth().background(fill, MaterialTheme.shapes.small).padding(8.dp, 6.dp)) {
+                Text(if (sign == '+') "+" else "−", Modifier.width(20.dp), color = accent,
+                    fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 22.sp)
+                Text(body, Modifier.weight(1f), color = colors.onSurface, style = type.bodyMedium,
+                    fontSize = 15.sp, lineHeight = 22.sp)
+            }
+        }
     }
 }
 
@@ -59,12 +108,9 @@ internal fun AgentDisclosure(label: String, details: String, change: Boolean = f
             Icon(if (expanded) InkIcon.ChevronDown else InkIcon.ChevronRight, null, Modifier.size(18.dp), colors.onSurfaceVariant)
         }
         if (expanded) {
-            val text = remember(details, change, colors) {
-                if (change) changeDetails(details, colors) else AnnotatedString(details)
-            }
             SelectionContainer {
-                Text(
-                    text,
+                if (change) ChangeDetails(details) else Text(
+                    details,
                     Modifier.fillMaxWidth().padding(start = 34.dp, end = 8.dp, bottom = 12.dp),
                     style = type.bodyMedium,
                     color = colors.onSurfaceVariant,

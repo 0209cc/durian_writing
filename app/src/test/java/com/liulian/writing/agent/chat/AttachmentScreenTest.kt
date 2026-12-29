@@ -3,6 +3,7 @@ package com.liulian.writing
 import android.net.Uri
 import android.util.Base64
 import androidx.compose.runtime.MutableState
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -71,10 +72,24 @@ class AttachmentScreenTest {
         captureScreen("chat-attachments")
         thumbnail.performTouchInput { click() }
         waitForImage("图片预览 ${draft.name}")
-        onNodeWithText("本轮发送给 example.org", substring = true).assertExists()
-        onNodeWithText("移除附件").assertHasClickAction()
+        onNode(isDialog()).assertWidthIsAtLeast(350.dp).assertHeightIsAtLeast(700.dp)
+        val close = onNodeWithContentDescription("关闭图片预览")
+            .assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        val download = onNodeWithContentDescription("下载图片 ${draft.name}")
+            .assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        val title = onNodeWithText(draft.name).assertIsDisplayed().getUnclippedBoundsInRoot()
+        check(close.getUnclippedBoundsInRoot().right <= title.left && title.right <= download.getUnclippedBoundsInRoot().left)
+        for (label in listOf("本轮发送给", "原件留在本机", "另存为", "移除附件", "加入本轮")) {
+            onNodeWithText(label, substring = true).assertDoesNotExist()
+        }
         captureScreen("chat-attachment-preview", dialog = true)
-        onNodeWithContentDescription("关闭面板").performClick()
+        val image = onNodeWithContentDescription("图片预览 ${draft.name}")
+        image.performTouchInput { doubleClick() }
+        image.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "缩放 200%"))
+        image.performTouchInput { swipeLeft() }
+        image.performTouchInput { doubleClick() }
+        image.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "缩放 100%"))
+        close.performClick()
         runOnIdle { check(vm.book.chat.files == listOf(draft, movie)) }
         remove.performTouchInput { click(percentOffset(.67f, .33f)) }
         runOnIdle { check(vm.book.chat.files == listOf(movie)) }
@@ -82,8 +97,10 @@ class AttachmentScreenTest {
         runOnIdle { check(vm.book.chat.files.isEmpty()) }
         onNodeWithContentDescription("图片缩略图 ${sent.name}").performTouchInput { click() }
         waitForImage("图片预览 ${sent.name}")
-        onNodeWithText("另存为").assertHasClickAction()
+        onNodeWithContentDescription("下载图片 ${sent.name}").assertHasClickAction()
+        onNodeWithText("另存为", substring = true).assertDoesNotExist()
         onNodeWithText("移除附件").assertDoesNotExist()
+        onNodeWithContentDescription("图片预览 ${sent.name}").performTouchInput { longClick() }
         onNodeWithText("加入本轮").performClick()
         runOnIdle {
             check(vm.book.chat.files == listOf(sent))

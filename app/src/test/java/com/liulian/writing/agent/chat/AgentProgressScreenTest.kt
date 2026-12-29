@@ -27,7 +27,8 @@ class AgentProgressScreenTest {
         val draft = Book()
         val messages = listOf(Message(true, "续写", chapterId = draft.chapter.id),
             Message(false, "【小说正文】\n第一章 渡口\n船来了。", incomplete = true, chapterId = draft.chapter.id,
-                details = listOf(AgentDetail(0, "思考", "核对线索\n检查时间"), AgentDetail(0, "修改", "章纲\n- 雨\n+ 雪", true)),
+                details = listOf(AgentDetail(0, "思考", "核对线索\n检查时间"), AgentDetail(0, "修改",
+                    "已写入 · 局部替换 · 第一章 渡口\n正文\n- 雨落在江面。\n- \n- 船没有回来。\n+ 雪落在江面。\n+ \n+ 远处的渡船亮起一盏灯，慢慢向岸边靠拢。", true)),
                 interruption = "连接中断"))
         runOnIdle { vm.save(Library(books = listOf(draft.withChat(Chat(messages = messages))))) }
         onNodeWithText("智能体").performClick()
@@ -44,7 +45,15 @@ class AgentProgressScreenTest {
             val row = onNode(hasText(label) and hasClickAction())
             row.assert(hasStateDescription("已收起")).performClick()
             row.assert(hasStateDescription("已展开"))
-            onNodeWithText(if (label == "思考") "检查时间" else "+ 雪", substring = true).assertExists()
+            onNodeWithText(if (label == "思考") "检查时间" else "雪落在江面。\n远处", substring = true).assertExists()
+            if (label == "修改") {
+                for (theme in listOf(InkTheme.Bamboo, InkTheme.Ink)) {
+                    runOnIdle { vm.save(vm.library.copy(theme = theme.id)) }
+                    mainClock.advanceTimeBy(500)
+                    onNodeWithText("雨落在江面。\n船没有回来。").assertIsDisplayed()
+                    captureScreen("chat-changes-${theme.name}")
+                }
+            }
             row.performClick()
         }
         activityRule.scenario.moveToState(Lifecycle.State.CREATED)

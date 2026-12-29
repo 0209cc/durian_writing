@@ -1,7 +1,5 @@
 package com.liulian.writing
 
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -54,13 +52,10 @@ class AgentReplyTest {
     }
 
     @Test
-    fun diffColorsPreserveOriginalTextAndContext() {
-        val diff = "段落 1\r\n- 旧句\r\n+ 新句\r\n  − 删去\n＋ 增补\n原样保留 + 和 -"
-        for (colors in listOf(lightColorScheme(), darkColorScheme())) {
-            val result = changeDetails(diff, colors)
-            assertEquals(diff, result.text)
-            assertEquals(listOf("- 旧句", "+ 新句", "  − 删去", "＋ 增补"), result.spanStyles.map { diff.substring(it.start, it.end) })
-            assertEquals(listOf(colors.error, colors.primary, colors.error, colors.primary), result.spanStyles.map { it.item.color })
-        }
+    fun compactChangesKeepIndentAndStandaloneWhitespaceChanges() {
+        val diff = "段落 1\r\n- 旧句\r\n+ 新句\r\n+ \n+ 　　第二段\n  − 删去\n＋ 增补\n原样保留 + 和 -\n- \n+ +1"
+        assertEquals(listOf(ChangeBlock(null, "段落 1"), ChangeBlock('-', "旧句"),
+            ChangeBlock('+', "新句\n　　第二段"), ChangeBlock('-', "删去"), ChangeBlock('+', "增补"),
+            ChangeBlock(null, "原样保留 + 和 -"), ChangeBlock('-', "空行"), ChangeBlock('+', "+1")), changeBlocks(diff))
     }
 }
