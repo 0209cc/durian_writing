@@ -6,6 +6,10 @@ internal fun Chapter.withMapTitle(name: String): Chapter {
     else copy(title = next, modified = System.currentTimeMillis())
 }
 
+// 大纲与文字编辑器共用行文本。仅独占一行（不计缩进和行尾空白）的零宽连字符代表空方块；
+// 普通空行仍是段落间隔，用户输入的「空」也仍是正文。
+private const val EMPTY_NODE = "\u2060"
+
 /** 行号只在这份快照中有效。0 是书名或章名，不把它或空行写成节点。 */
 internal class MindOutline(private val source: String) {
     class Node(
@@ -51,7 +55,7 @@ internal class MindOutline(private val source: String) {
                 val base = nodes[parent]
                 if (step.isEmpty() && parent != 0 && prefix.startsWith(base.indent)) step = prefix.drop(base.indent.length)
                 base.children.add(nodes.size)
-                nodes.add(Node(label, parent, base.depth + 1, prefix, start, end, separator))
+                nodes.add(Node(if (label == EMPTY_NODE) "" else label, parent, base.depth + 1, prefix, start, end, separator))
                 parent = nodes.lastIndex
             }
             start = next
@@ -74,14 +78,14 @@ internal class MindOutline(private val source: String) {
     fun rename(i: Int, value: String): String {
         val node = nodes[i]
         val label = value.trim()
-        if (i == 0 || label.isEmpty() || label == node.label || '\n' in label || '\r' in label) return source
+        if (i == 0 || label == node.label || '\n' in value || '\r' in value) return source
         val offset = node.start + node.indent.length
-        return source.replaceRange(offset, offset + node.label.length, label)
+        return source.replaceRange(offset, offset + node.label.ifEmpty { EMPTY_NODE }.length, label.ifEmpty { EMPTY_NODE })
     }
 
     fun add(i: Int, value: String, sibling: Boolean = false): String {
-        val label = value.trim()
-        if (label.isEmpty() || '\n' in label || '\r' in label) return source
+        if ('\n' in value || '\r' in value) return source
+        val label = value.trim().ifEmpty { EMPTY_NODE }
         val branch = nodes[i]
         val prefix = if (sibling && i != 0) branch.indent else childIndent(i)
         if (nodes.size == 1) {

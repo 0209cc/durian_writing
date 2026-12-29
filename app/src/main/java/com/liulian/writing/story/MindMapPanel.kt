@@ -36,10 +36,8 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
-// 未输入的叶子只参与排版；继续向下建分支时才把它保留为可改名的「空」节点。
-private class InlineNode(val index: Int, initial: String, var expected: String, val parent: Int? = null) {
+private class InlineNode(val index: Int, initial: String, var expected: String) {
     var field by mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
-    var pending by mutableStateOf(parent != null)
 }
 
 @Composable
@@ -55,41 +53,31 @@ internal fun MindMapPanel(
     onClose: () -> Unit = {},
     onTitle: ((String) -> Unit)? = null,
 ) {
-    val source = remember(text) { MindOutline(text) }
+    val outline = remember(text) { MindOutline(text) }
     var editing by remember(readOnly) { mutableStateOf<InlineNode?>(null) }
     // 智能体或外部编辑器替换了章纲时，旧的行号不再有效。
     val active = editing?.takeIf { it.expected == text && !readOnly }
     if (editing != null && active == null) SideEffect { editing = null }
-    val outline =
-        remember(source, active?.parent, active?.pending) {
-            if (active != null && active.pending) MindOutline(source.add(checkNotNull(active.parent), "空")) else source
-        }
     fun start(i: Int, add: Boolean) {
-        if (readOnly) return
-        if (add && active != null && active.pending && i == active.index) {
-            val next = source.add(checkNotNull(active.parent), "空")
-            editing = InlineNode(i + 1, "", next, i)
+        if (readOnly || i !in outline.nodes.indices) return
+        if (add || (i == 0 && onTitle == null)) {
+            // 先写入空节点，失焦、切换视图或继续添加都不会丢失这个分支。
+            val next = outline.add(i, "")
+            editing = InlineNode(outline.nodes[i].last + 1, "", next)
             onText(next)
-            return
-        }
-        if (i !in source.nodes.indices) return
-        editing =
-            if (add || (i == 0 && onTitle == null)) InlineNode(source.nodes[i].last + 1, "", text, i)
-            else InlineNode(i, if (i == 0) title else source.nodes[i].label, text)
+        } else editing = InlineNode(i, if (i == 0) title else outline.nodes[i].label, text)
     }
     fun input(value: TextFieldValue) {
         val edit = active ?: return
         if (edit !== editing || edit.expected != text || '\n' in value.text || '\r' in value.text) return
         edit.field = value
         val label = value.text.trim()
-        if (label.isEmpty()) return
         if (edit.index == 0) {
-            if (label != title) onTitle?.invoke(label)
+            if (label.isNotEmpty() && label != title) onTitle?.invoke(label)
             return
         }
-        val next = if (edit.pending) source.add(checkNotNull(edit.parent), label) else source.rename(edit.index, label)
+        val next = outline.rename(edit.index, label)
         if (next == text) return
-        edit.pending = false
         edit.expected = next
         onText(next)
     }
@@ -103,7 +91,7 @@ internal fun MindMapPanel(
     var list by remember { mutableStateOf(false) }
     var preview by remember(readOnly, layout, title) { mutableIntStateOf(layout) }
     val current = if (readOnly) preview else layout
-    var node by remember(source, title, readOnly) { mutableIntStateOf(-1) }
+    var node by remember(outline, title, readOnly) { mutableIntStateOf(-1) }
     val board =
         @Composable { area: Modifier ->
             MindBoard(
@@ -150,7 +138,7 @@ internal fun MindMapPanel(
             if (readOnly) preview = it else if (it != layout) onLayout(it)
         }
     if (list)
-        MindIndex(source, { list = false }) {
+        MindIndex(outline, { list = false }) {
             list = false
             node = it
         }
@@ -194,8 +182,10 @@ private fun MindBoard(
             }
         }
     val gap = with(density) { 16.dp.toPx() }
+    val pad = with(density) { 24.dp.toPx() }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
     val sizes =
-        remember(labels, density, style, rootStyle, measure, active?.index) {
+        remember(labels, density, style, rootStyle, measure, active?.index, viewport.width) {
             with(density) {
                 // 长纲只精确测量正在输入的节点，避免每次按键对整本书排版。
                 labels.mapIndexed { i, label ->
@@ -204,15 +194,16 @@ private fun MindBoard(
                         if (labels.size <= 128 || active?.index == i)
                             measure.measure(label, style = font, maxLines = 1, softWrap = false).size.width.toFloat()
                         else label.sumOf { if (it.code < 128) .65 else 1.0 }.toFloat() * font.fontSize.toPx()
+                    // 让连线、加号和实际可见的输入框共用同一个边界。
+                    val boxWidth = (width + 28.dp.toPx()).coerceIn(52.dp.toPx(), 360.dp.toPx())
                     Size(
-                        (width + 28.dp.toPx()).coerceIn(52.dp.toPx(), 360.dp.toPx()),
+                        if (active?.index == i) minOf(boxWidth, (viewport.width - 2 * pad).coerceAtLeast(1f)) else boxWidth,
                         maxOf(40.dp.toPx(), font.lineHeight.toPx() + 14.dp.toPx()),
                     )
                 }
             }
         }
     val graph = remember(outline, sizes, layout) { MindLayout(outline, layout, sizes, gap) }
-    var viewport by remember { mutableStateOf(IntSize.Zero) }
     val center = Offset(viewport.width / 2f, viewport.height / 2f)
     val fit =
         minOf(
@@ -240,16 +231,16 @@ private fun MindBoard(
     val selected = active?.index ?: 0
     val box = graph.boxes[selected]
     val direction = graph.growth(selected)
-    val pad = with(density) { 24.dp.toPx() }
-    val editingWidth = minOf(box.width, (viewport.width - 2 * pad).coerceAtLeast(1f))
-    LaunchedEffect(active, box, viewport) {
+    val showAdd = !readOnly && zoom >= .45f
+    val addCenter = graph.addCenter(selected)
+    LaunchedEffect(active, box, viewport, direction) {
         if (active == null || viewport.width == 0) return@LaunchedEffect
         // 输入时保持字号可读，必要时平移画布，使光标和下一次添加的按钮都可见。
         val anchor = offset + box.center * zoom
         zoom = 1f
         val room =
             Offset(
-                ((viewport.width - editingWidth) / 2 - pad).coerceAtLeast(0f),
+                ((viewport.width - box.width) / 2 - pad).coerceAtLeast(0f),
                 ((viewport.height - box.height) / 2 - pad).coerceAtLeast(0f),
             )
         val target = center - direction * pad
@@ -299,8 +290,7 @@ private fun MindBoard(
                     .pointerInput(graph, viewport, readOnly, active) {
                         fun hit(tap: Offset): Int {
                             val at = (tap - offset) / zoom
-                            val index = graph.boxes.indexOfFirst { it.inflate(gap * .4f).contains(at) }
-                            return if (active?.pending == true && index > selected) index - 1 else index
+                            return graph.boxes.indexOfFirst { it.inflate(gap * .4f).contains(at) }
                         }
                         detectTapGestures(
                             onLongPress = { tap ->
@@ -326,19 +316,10 @@ private fun MindBoard(
                     scale(zoom, zoom, Offset.Zero)
                 }) {
                     for (i in 1..graph.boxes.lastIndex) {
-                        val parent = graph.boxes[outline.nodes[i].parent]
-                        val child = graph.boxes[i]
-                        val a: Offset
-                        val b: Offset
-                        if (graph.vertical) {
-                            val down = child.top > parent.bottom
-                            a = if (down) parent.bottomCenter else parent.topCenter
-                            b = if (down) child.topCenter else child.bottomCenter
-                        } else {
-                            val right = child.left > parent.right
-                            a = if (right) parent.centerRight else parent.centerLeft
-                            b = if (right) child.centerLeft else child.centerRight
-                        }
+                        val parent = outline.nodes[i].parent
+                        val side = graph.growth(i)
+                        val a = graph.port(parent, side)
+                        val b = graph.port(i, -side)
                         if (
                             maxOf(a.x, b.x) < visible.left ||
                                 minOf(a.x, b.x) > visible.right ||
@@ -346,9 +327,17 @@ private fun MindBoard(
                                 minOf(a.y, b.y) > visible.bottom
                         )
                             continue
-                        val bend = if (graph.vertical) Offset(0f, (b.y - a.y) / 2) else Offset((b.x - a.x) / 2, 0f)
+                        val fork = graph.fork(parent, side)
                         path.moveTo(a.x, a.y)
-                        path.cubicTo(a.x + bend.x, a.y + bend.y, b.x - bend.x, b.y - bend.y, b.x, b.y)
+                        path.lineTo(fork.x, fork.y)
+                        if (graph.vertical) path.lineTo(b.x, fork.y) else path.lineTo(fork.x, b.y)
+                        path.lineTo(b.x, b.y)
+                    }
+                    // 叶节点（或双侧图中尚无子节点的一侧）也从边缘接到加号中心。
+                    if (showAdd && outline.nodes[selected].children.none { graph.growth(it) == direction }) {
+                        val start = graph.port(selected, direction)
+                        path.moveTo(start.x, start.y)
+                        path.lineTo(addCenter.x, addCenter.y)
                     }
                     drawPath(path, c.outline.copy(.70f), style = stroke)
                     graph.boxes.forEachIndexed { i, box ->
@@ -356,7 +345,7 @@ private fun MindBoard(
                         if (!box.overlaps(visible)) return@forEachIndexed
                         val root = i == 0
                         drawRoundRect(if (root) c.primary else c.surfaceContainerHigh, box.topLeft, box.size, radius)
-                        if (zoom * box.height < 5f) return@forEachIndexed
+                        if (labels[i].isEmpty() || zoom * box.height < 5f) return@forEachIndexed
                         val line =
                             measure.measure(
                                 labels[i],
@@ -382,8 +371,8 @@ private fun MindBoard(
                     BasicTextField(
                         active.field,
                         input,
-                        Modifier.offset { (position - Offset(editingWidth / 2, box.height / 2)).round() }
-                            .size(with(density) { editingWidth.toDp() }, with(density) { box.height.toDp() })
+                        Modifier.offset { (position - Offset(box.width / 2, box.height / 2)).round() }
+                            .size(with(density) { box.width.toDp() }, with(density) { box.height.toDp() })
                             .background(c.surface, shape)
                             .border(1.5.dp, c.tertiary, shape)
                             .padding(horizontal = 10.dp)
@@ -395,20 +384,14 @@ private fun MindBoard(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { finish() }),
                         decorationBox = { field ->
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                                if (active.field.text.isEmpty()) Text("空", color = c.onSurfaceVariant, style = style)
-                                field()
-                            }
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) { field() }
                         },
                     )
                     LaunchedEffect(focus) { focus.requestFocus() }
                 }
-            if (!readOnly && zoom >= .45f) {
-                val half =
-                    if (graph.vertical) box.height * zoom / 2
-                    else if (active != null) editingWidth / 2 else box.width * zoom / 2
+            if (showAdd) {
                 val scale = minOf(1f, zoom)
-                val plus = position + direction * (half + pad * scale)
+                val plus = offset + addCenter * zoom
                 IconButton(
                     { start(selected, true) },
                     Modifier.offset { (plus - Offset(pad, pad)).round() }.size(48.dp),

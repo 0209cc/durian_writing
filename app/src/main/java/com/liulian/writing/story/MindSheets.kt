@@ -30,9 +30,9 @@ internal fun MindEdit(outline: MindOutline, i: Int, readOnly: Boolean, close: ()
     val title = if (readOnly) "节点内容" else if (i == 0) "添加一级节点" else action.heading
     PaperSheet(title, close) {
         when {
-            readOnly -> Text(node.label, Modifier.fillMaxWidth())
+            readOnly -> Text(node.label.ifEmpty { "空白节点" }, Modifier.fillMaxWidth())
             action == MindAction.Delete -> {
-                Text(node.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(node.label.ifEmpty { "空白节点" }, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(if (node.last > i) "将同时删除 ${node.last - i} 个下级节点。" else "确认删除这个节点？", color = c.error)
                 Row(horizontalArrangement = PaperSpace.actions) {
                     TextButton({ action = MindAction.Edit }) { Text("取消") }
@@ -51,7 +51,7 @@ internal fun MindEdit(outline: MindOutline, i: Int, readOnly: Boolean, close: ()
                             save(if (action == MindAction.Edit) outline.rename(i, draft)
                             else outline.add(i, draft, sibling = action == MindAction.Sibling))
                         },
-                        enabled = draft.isNotBlank() && !invalid,
+                        enabled = !invalid,
                     ) { Text("保存节点") }
                 }
                 if (action == MindAction.Edit) {
@@ -97,9 +97,14 @@ internal fun MindStructures(layout: Int, close: () -> Unit, select: (Int) -> Uni
                                         val origin = center - Offset(if (i == 4) 0f else 13 * d, 0f)
                                         drawCircle(ink, 4.5f * d, origin)
                                         for (side in (if (i == 4) listOf(-1, 1) else listOf(1))) {
+                                            val reach = side * (if (i == 4) 19f else 26f) * d
+                                            val fork = origin + Offset(reach * .6f, 0f)
+                                            drawLine(ink, origin, fork, 1.5f * d)
                                             for (branch in listOf(-1, 1)) {
-                                                val point = origin + Offset(side * (if (i == 4) 19f else 26f) * d, branch * 11f * d)
-                                                drawLine(ink, origin, point, 1.5f * d)
+                                                val point = origin + Offset(reach, branch * 11f * d)
+                                                val corner = Offset(fork.x, point.y)
+                                                drawLine(ink, fork, corner, 1.5f * d)
+                                                drawLine(ink, corner, point, 1.5f * d)
                                                 drawRoundRect(ink, point - Offset(5 * d, 3 * d), Size(10 * d, 6 * d), CornerRadius(2 * d))
                                             }
                                         }
@@ -128,7 +133,7 @@ internal fun MindIndex(outline: MindOutline, close: () -> Unit, select: (Int) ->
                 Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { select(index + 1) }.heightIn(min = 48.dp)
                     .padding(start = 16.dp * node.depth.coerceAtMost(6), end = 16.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(node.label, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(node.label.ifEmpty { "空白节点" }, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Icon(InkIcon.ChevronRight, null, Modifier.size(18.dp))
                 }
             }

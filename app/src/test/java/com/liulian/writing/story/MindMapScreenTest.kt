@@ -95,11 +95,60 @@ class MindMapScreenTest {
         runOnIdle { assertEquals("夜航\n  钟声\n    渡船靠岸", text) }
         plus.performClick()
         canvas.performTouchInput { click(topLeft) }
-        runOnIdle { assertEquals("夜航\n  钟声\n    渡船靠岸", text) }
+        runOnIdle {
+            val tree = MindOutline(text)
+            assertEquals("", tree.nodes[4].label)
+            assertEquals("夜航\n  钟声\n    渡船靠岸", tree.remove(4))
+        }
         onNodeWithContentDescription("添加一级节点").performClick()
         plus.performClick()
         editor().performTextInput("离岸")
-        runOnIdle { assertEquals("夜航\n  钟声\n    渡船靠岸\n空\n  离岸", text) }
+        runOnIdle {
+            val tree = MindOutline(text)
+            assertEquals(listOf("", "夜航", "钟声", "渡船靠岸", "", "", "离岸"), tree.nodes.map { it.label })
+            assertEquals(listOf(-1, 0, 1, 2, 3, 0, 5), tree.nodes.map { it.parent })
+        }
+    }
+
+    @Test
+    fun blankBoxesRemainEditableAfterDoneFullscreenAndListActions() = with(compose) {
+        home()
+        var text by mutableStateOf("")
+        runOnIdle {
+            activity.setContent {
+                PaperInk(InkTheme.Paper) {
+                    MindMapPanel("夜航", text, 3, {}, { text = it }, Modifier.height(320.dp))
+                }
+            }
+        }
+        val plus = onNodeWithContentDescription("添加子节点")
+        val editor = onNodeWithContentDescription("导图节点内容")
+        plus.performTouchInput { click() }
+        editor.assertIsFocused()
+        val field = editor.fetchSemanticsNode().boundsInRoot
+        val button = plus.fetchSemanticsNode().boundsInRoot
+        assertEquals(field.center.x, button.center.x, 1f)
+        check(button.center.y < field.top)
+        plus.performTouchInput { click() }
+        editor.performTextInput("暂存")
+        editor.performTextClearance()
+        editor.performImeAction()
+        runOnIdle {
+            val nodes = MindOutline(text).nodes
+            assertEquals(listOf(-1, 0, 1), nodes.map { it.parent })
+            check(nodes.all { it.label.isEmpty() })
+        }
+        onNodeWithContentDescription("全屏导图").performClick()
+        onNodeWithContentDescription("节点列表").performClick()
+        onAllNodesWithText("空白节点").assertCountEquals(2)[1].performClick()
+        onNodeWithText("添加同级节点").performClick()
+        onNodeWithText("保存节点").assertIsEnabled().performClick()
+        runOnIdle { assertEquals(listOf(-1, 0, 1, 1), MindOutline(text).nodes.map { it.parent }) }
+        onNodeWithContentDescription("节点列表").performClick()
+        onAllNodesWithText("空白节点")[0].performClick()
+        onNode(hasSetTextAction()).performTextInput("渡船")
+        onNodeWithText("保存节点").performClick()
+        runOnIdle { assertEquals(listOf("", "渡船", "", ""), MindOutline(text).nodes.map { it.label }) }
     }
 
     @Test

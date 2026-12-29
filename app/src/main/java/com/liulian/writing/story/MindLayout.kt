@@ -10,6 +10,10 @@ internal class MindLayout(outline: MindOutline, layout: Int, sizes: List<Size>, 
     val boxes: List<Rect>
     val bounds: Rect
     private val directions: BooleanArray
+    // 从父节点边缘出发，先经过加号，再到分叉，最后接到子节点。
+    private val addDistance = 1.5f * gap
+    private val forkDistance = addDistance + gap
+    private val levelGap = forkDistance + addDistance
 
     init {
         val nodes = outline.nodes
@@ -30,6 +34,7 @@ internal class MindLayout(outline: MindOutline, layout: Int, sizes: List<Size>, 
             val side = if (reverse[child]) 1 else 0
             extent[side] += span[child] + gap
         }
+        if (layout == 4) reverse[0] = extent[0] > extent[1] // 下一个一级节点所在侧
         val cursor = FloatArray(2) { (gap - extent[it]) / 2 }
         val cross = FloatArray(nodes.size)
         val result = mutableListOf(Rect(Offset(-sizes[0].width / 2, -sizes[0].height / 2), sizes[0]))
@@ -44,9 +49,9 @@ internal class MindLayout(outline: MindOutline, layout: Int, sizes: List<Size>, 
                 val p = result[parent]
                 val s = sizes[i]
                 val start = if (vertical) {
-                    Offset(cross[i] - s.width / 2, if (reverse[i]) p.top - 3 * gap - s.height else p.bottom + 3 * gap)
+                    Offset(cross[i] - s.width / 2, if (reverse[i]) p.top - levelGap - s.height else p.bottom + levelGap)
                 } else {
-                    Offset(if (reverse[i]) p.left - 3 * gap - s.width else p.right + 3 * gap, cross[i] - s.height / 2)
+                    Offset(if (reverse[i]) p.left - levelGap - s.width else p.right + levelGap, cross[i] - s.height / 2)
                 }
                 result.add(Rect(start, s))
             }
@@ -65,4 +70,18 @@ internal class MindLayout(outline: MindOutline, layout: Int, sizes: List<Size>, 
         val sign = if (directions[index]) -1f else 1f
         return if (vertical) Offset(0f, sign) else Offset(sign, 0f)
     }
+
+    fun port(index: Int, direction: Offset): Offset {
+        val box = boxes[index]
+        return if (vertical) {
+            if (direction.y > 0) box.bottomCenter else box.topCenter
+        } else if (direction.x > 0) box.centerRight else box.centerLeft
+    }
+
+    fun addCenter(index: Int): Offset {
+        val direction = growth(index)
+        return port(index, direction) + direction * addDistance
+    }
+
+    fun fork(parent: Int, direction: Offset): Offset = port(parent, direction) + direction * forkDistance
 }
