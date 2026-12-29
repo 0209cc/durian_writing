@@ -59,6 +59,8 @@ python runtime/native.py --node-only
 
 Windows 下使用 `gradlew.bat`。完整源码包已包含运行文件，可跳过还原步骤。
 
+从构建 55 或更早的源码升级时，请重新执行 `python runtime/native.py --node-only`。构建 56 的 Node 24 运行文件改用 Android 兼容的 epoll 路径，Gradle 会校验两个架构的文件，避免打包旧版本。还原 Node 和重新制作 npm 离线包时优先使用 [npmmirror](https://npmmirror.com/)，Node 另有[清华镜像](https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/)备用。镜像失败后会回退到上游，所有来源均校验固定摘要。手机安装引擎不需要连接这些镜像。
+
 ## 许可
 
 项目自有代码采用 [GPL-3.0-only](LICENSE)，书稿权利归作者。感谢 [DeepSeek Harness](harness/NOTICES.txt)、[Node.js](app/src/main/assets/native-notices.txt)、[Lucide](app/src/main/assets/lucide-license.txt)、[霞鹜文楷](app/src/main/assets/LXGWWenKaiGBScreen-OFL-1.1.txt) 和 [Noto Serif SC](app/src/main/assets/NotoSerifSC-OFL-1.1.txt)。第三方组件及素材保留各自许可。
