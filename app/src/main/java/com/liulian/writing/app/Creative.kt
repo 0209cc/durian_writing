@@ -31,9 +31,9 @@ fun About() {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("更新内容", style = MaterialTheme.typography.titleMedium, color = c.tertiary)
-                    Text("• 新建大纲卡、情节卡和角色卡改用小幅水墨笔触。\n• 智能体可调整目录、书名、封面和简介。\n• 本机引擎改用国内镜像，日志下方可查看运行环境。")
+                    Text("• 内置 Ubuntu 和 DSH，支持离线安装。\n• 写作对话复用本机服务。")
                     Text("修复内容", style = MaterialTheme.typography.titleMedium, color = c.tertiary)
-                    Text("• 重新打开作品时默认进入章节页。\n• 修复部分设备安装 DSH 时的域名解析错误（EBUSY）。\n• 恢复码字设置、模型和写作技能的说明。")
+                    Text("• 安装不再依赖手机网络。\n• 升级中断后可恢复上一次安装目录。")
                 }
             },
             confirmButton = { TextButton({ changes = false }) { Text("关闭") } },

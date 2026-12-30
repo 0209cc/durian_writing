@@ -67,9 +67,38 @@ class Workspace43Test {
         onNodeWithContentDescription("分享日志").assertIsNotEnabled()
         onNodeWithText("运行环境").performScrollTo().assertIsDisplayed()
         onNodeWithText("tawcroot · Linux").performScrollTo().assertIsDisplayed().assertHasNoClickAction()
-        onNodeWithText("默认安装源 · registry.npmmirror.com").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Ubuntu $ubuntuVersion · Node $nodeVersion").performScrollTo().assertIsDisplayed()
         onNodeWithText("Android ${android.os.Build.VERSION.RELEASE} · ", substring = true).performScrollTo().assertIsDisplayed()
         captureScreen("engine-console")
+    }
+
+    @Test fun consoleFollowsLiveOutputUntilScrolledBack(): Unit = with(compose) {
+        val vm = home()
+        onNodeWithText("我的").performClick()
+        onNodeWithText("本机引擎").performScrollTo().performClick()
+        val console = vm.harness.console
+        runOnIdle {
+            repeat(50) { console.append("stdout │ row $it") }
+            console.append("$ /opt/node/bin/node --version")
+            console.append("stdout │ v$nodeVersion")
+            console.append("[exit 0]")
+            console.append("stderr │ Warning: deprecated option")
+            console.append("stderr │ Error: ENOENT /root/config")
+            console.append("stderr │     at run (/root/agent.mjs:16:11)")
+        }
+        onNodeWithText("运行环境").performScrollTo()
+        onNodeWithText("stderr │ Error: ENOENT /root/config").assertIsDisplayed()
+        onNodeWithContentDescription("分享日志").assertIsEnabled()
+        onNodeWithContentDescription("复制日志").assertIsEnabled()
+        captureScreen("engine-console-colors")
+        onNode(hasScrollToIndexAction()).performScrollToIndex(34)
+        onNodeWithContentDescription("回到最新日志").assertIsDisplayed()
+        runOnIdle { console.append("[exit 1]") }
+        onNodeWithText("[exit 1]").assertDoesNotExist()
+        onNodeWithContentDescription("回到最新日志").performClick()
+        onNodeWithText("[exit 1]").assertIsDisplayed()
+        runOnIdle { repeat(40) { console.append("stdout │ update $it") } }
+        onNodeWithText("stdout │ update 39").assertIsDisplayed()
     }
 
     @Test fun settingsPermissionAndServiceAreIndependent() = with(compose) {

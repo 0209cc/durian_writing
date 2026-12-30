@@ -1,4 +1,4 @@
-import { extractTextContent } from './node_modules/@deepseek-ai/dsh-llm/lib/types/message.js'
+import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 
 const maxRounds = 8
@@ -68,7 +68,7 @@ function* completionChunks(response) {
   yield { type: 'finish', reason: { kind: calls.length ? 'tool-calls' : 'stop' } }
 }
 
-export function openAI() {
+export function openAI(sendRequest) {
   let rounds = 0
   async function* stream(request) {
     if (!isAgentLoopRequest(request)) throw Error('拒绝非官方循环生成的请求')
@@ -78,8 +78,7 @@ export function openAI() {
       messages: request.messages.map(toWire),
       tools: request.tools.map(schema => ({ type: 'function', function: schema })),
     }
-    const json = await globalThis.request(JSON.stringify(body))
-    yield* completionChunks(JSON.parse(json))
+    yield* completionChunks(await sendRequest(body))
   }
-  return { prepareCall: config => ({ config, stream }) }
+  return { stream }
 }

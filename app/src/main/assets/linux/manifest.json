@@ -1,25 +1,27 @@
 {
-  "schema": 2,
+  "schema": 3,
   "nodeVersion": "24.22.3",
-  "npmVersion": "11.17.0",
+  "npmVersion": "11.19.1",
+  "dshVersion": "0.4.0-rc.2",
+  "ubuntuVersion": "24.04.5",
   "layers": {
     "linux": {
       "asset": "linux.zip",
-      "bytes": 4091404,
-      "uncompressedBytes": 12119180,
-      "sha256": "dac637e7535c2cf6c763b9e55782d1785d9899f7ab03f4e44bf5f4b2b81e321e"
-    },
-    "linux-arm64-v8a": {
-      "asset": "linux-arm64-v8a.zip",
-      "bytes": 64797,
-      "uncompressedBytes": 138089,
-      "sha256": "8e8a05a888ffc0bcd9bd68df865e401916b4ecd5214d3128add0045e5dfb12a7"
+      "sha256": "792f26a42dfa9f97f3cb8fc7073c518dac26566225b327f72f29af4f544a2fee",
+      "bytes": 92757295,
+      "uncompressedBytes": 311148638
     },
     "linux-x86_64": {
       "asset": "linux-x86_64.zip",
-      "bytes": 63050,
-      "uncompressedBytes": 134105,
-      "sha256": "e2e6c5ab152b46245a9f4cd3fabe799443995951b5c609f259d5dd8bcd033588"
+      "sha256": "9b805d12dd17d3b0f58b95378981e4591ee75e0e69b2e44af8f4f189c7999f50",
+      "bytes": 87020201,
+      "uncompressedBytes": 232631911
+    },
+    "linux-arm64-v8a": {
+      "asset": "linux-arm64-v8a.zip",
+      "sha256": "0efe9fa716aee475be9d5df287209eceeb70e5da32746161a2757ba9fdc6dfc6",
+      "bytes": 84633990,
+      "uncompressedBytes": 250822542
     }
   }
 }

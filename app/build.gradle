@@ -11,32 +11,32 @@ def revision = java.security.MessageDigest.getInstance('SHA-256')
   file('../runtime/tawcroot/SHA256SUMS')] + bridgeFiles).each { revision.update(it.bytes) }
 def runtimeId = revision.digest().encodeHex().toString()
 
-// Node 不进 Git，防止增量构建沿用旧版 Linux 运行文件。
-def nodeHashes = [
-    'arm64-v8a': '68b4ec1b6350db2fe19846cf7f6ddb3627d108198f9d38b774cfd704d15cf494',
-    'x86_64': '7f10f51c4f52fd7e977c50878e863bc09d3e82fa2ea0daf37768860c07647712',
-]
-def nativeRoot = file('src/main/jniLibs')
-def verifyAndroidNode = tasks.register('verifyAndroidNode') {
-    inputs.property('expected', nodeHashes)
-    inputs.files(nodeHashes.keySet().collect { new File(nativeRoot, "$it/libnovel_node.so") })
-    outputs.upToDateWhen { true }
+// APK 必须同时包含共享层和两种 ABI，缺包、旧格式或摘要不符时不允许出包。
+def linuxDir = new File(runtimeAssets, 'linux')
+def verifyRuntime = tasks.register('verifyRuntime') {
+    inputs.dir(linuxDir)
+    inputs.dir(file('src/main/jniLibs'))
+    inputs.file(file('../runtime/tawcroot/SHA256SUMS'))
     doLast {
-        nodeHashes.each { abi, expected ->
-            def node = new File(nativeRoot, "$abi/libnovel_node.so")
+        def manifest = new groovy.json.JsonSlurper().parse(new File(linuxDir, 'manifest.json'))
+        def verify = { f, expected ->
             def digest = java.security.MessageDigest.getInstance('SHA-256')
-            if (node.isFile()) {
-                node.withInputStream { input ->
-                    new java.security.DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
-                }
+            if (f.isFile()) f.withInputStream { input ->
+                new java.security.DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
             }
-            if (digest.digest().encodeHex().toString() != expected) {
-                throw new GradleException("Missing or outdated Node for $abi. Run python runtime/native.py --node-only")
-            }
+            if (digest.digest().encodeHex().toString() != expected) throw new GradleException("Runtime checksum mismatch: $f")
+        }
+        if (manifest.schema != 3) throw new GradleException('Run python runtime/build_linux.py --cache runtime/.cache')
+        ['linux', 'linux-arm64-v8a', 'linux-x86_64'].each { name ->
+            verify(new File(linuxDir, name + '.zip'), manifest.layers[name].sha256)
+        }
+        file('../runtime/tawcroot/SHA256SUMS').eachLine { line ->
+            def (hash, path) = line.tokenize()
+            verify(file('src/main/jniLibs/' + path), hash)
         }
     }
 }
-tasks.named('preBuild') { dependsOn verifyAndroidNode }
+tasks.named('preBuild') { dependsOn verifyRuntime }
 
 android {
     namespace = 'com.liulian.writing'
@@ -45,8 +45,8 @@ android {
         applicationId = 'com.liulian.writing'
         minSdk = 26
         targetSdk = 36
-        versionCode = 61
-        versionName = '1.0.1'
+        versionCode = 62
+        versionName = '1.0.2'
         buildConfigField 'String', 'RUNTIME_ID', "\"${runtimeId}\""
         buildConfigField 'long', 'BRIDGE_BYTES', "${bridgeFiles.sum { it.length() }}L"
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
@@ -79,7 +79,8 @@ android {
     androidResources { noCompress += ['zip'] }
     androidResources.ignoreAssetsPatterns.addAll(['runtime', 'npm-0.zip', 'npm-1.zip', 'agent.js'])
     packaging.jniLibs.useLegacyPackaging = true
-    packaging.jniLibs.keepDebugSymbols += ['**/libnovel_*.so', '**/libtawcroot.so']
+    packaging.jniLibs.excludes += ['**/libnovel_*.so']
+    packaging.jniLibs.keepDebugSymbols += ['**/libtawcroot.so']
     packaging { resources.excludes += ['/META-INF/{AL2.0,LGPL2.1}'] }
 }
 

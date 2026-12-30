@@ -1,8 +1,6 @@
-import { assertObjectJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
-import { createToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { assertObjectJsonSchema } from '@deepseek-ai/dsh-tools'
 
 const pageSize = 4096
-const maxCalls = 16
 const offset = { type: 'integer', description: '起始字符偏移（UTF-16），默认 0；可用上次的 nextOffset 续读。' }
 const chapter = { type: 'integer', description: '从 1 开始的章节序号。' }
 
@@ -49,7 +47,7 @@ function search(chapters, { query, from = 1 }) {
 
 // 本轮文件只按名称保存在内存里不按路径访问磁盘
 // 每个改过的文件只交回最后一版
-function fileTools(files) {
+function fileTools(files, publishFile) {
   const copies = new Map(files.map(({ name, text }) => [name, text]))
   const changed = new Set()
   const name = { type: 'string', description: '文件名（含 .txt、.md、.csv 或 .json），不含路径' }
@@ -72,7 +70,7 @@ function fileTools(files) {
   }
   return {
     publish() {
-      for (const key of changed) globalThis.publishFile(JSON.stringify({ name: key, text: get(key) }))
+      for (const key of changed) publishFile(JSON.stringify({ name: key, text: get(key) }))
     },
     entries: [
       define(
@@ -118,10 +116,8 @@ function fileTools(files) {
   }
 }
 
-export function bookTools({ chapters, currentIndex, notes, files = [], skills = [], remote = [] }) {
-  const workspace = fileTools(files)
-  // 同一轮对话里的所有工具共用调用次数上限
-  let callsLeft = maxCalls
+export function bookTools({ chapters, currentIndex, notes, files = [], skills = [], remote = [] }, { mcpCall, publishFile }) {
+  const workspace = fileTools(files, publishFile)
   const current = currentIndex >= 0 && currentIndex < chapters.length ? currentIndex + 1 : null
   const entries = [
     define(
@@ -200,7 +196,7 @@ export function bookTools({ chapters, currentIndex, notes, files = [], skills = 
       ...tool,
       label: () => `MCP · ${tool.name.slice(4)}`,
       async read(args) {
-        const reply = JSON.parse(await globalThis.mcpCall(JSON.stringify({ name: tool.name, args })))
+        const reply = await mcpCall({ name: tool.name, args })
         if (reply.error) throw Error(reply.error)
         return { externalData: reply.result }
       },
@@ -209,40 +205,5 @@ export function bookTools({ chapters, currentIndex, notes, files = [], skills = 
   return {
     publish: workspace.publish,
     getAll: () => entries,
-    async execute({ calls, agent, toolStep, log }) {
-      if (calls.length > callsLeft) throw Error(`工具调用超过 ${maxCalls} 次上限`)
-      callsLeft -= calls.length
-      for (const call of calls) {
-        const entry = entries.find(item => item.name === call.name && toolStep.declares(item))
-        const { seq } = agent.session.append('tool/call', { ...log, callId: call.id, name: call.name })
-        let result,
-          label,
-          isError = false
-        try {
-          if (!entry) throw Error('未授权的工具，请仅使用已声明的书稿或附件工具')
-          let args
-          try {
-            args = JSON.parse(call.arguments)
-          } catch {
-            throw Error('工具参数不是有效的 JSON')
-          }
-          if (validateJsonSchemaValue(entry.parameters, args).length) throw Error('工具参数与声明不符')
-          result = await entry.read(args)
-          label = entry.label(args)
-        } catch (error) {
-          isError = true
-          result = { error: error.message }
-          label = entry ? `查阅失败：${error.message}` : '已拒绝未授权的工具'
-        }
-        globalThis.trace(label)
-        const message = createToolResultMessage({
-          callId: call.id,
-          isError,
-          content: [{ type: 'text', text: JSON.stringify(result) }],
-        })
-        agent.session.append('tool/result', { ...log, message }, { surfaceOp: 'append', sourceEventSeqs: [seq] })
-      }
-      return { additionalContexts: [], concluded: false }
-    },
   }
 }

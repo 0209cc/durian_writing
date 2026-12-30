@@ -73,7 +73,8 @@ lint/outputs/
 lint/tmp/
 *.hprof
 
-# 由 runtime/native.py 还原的大型运行文件
+# 离线包构建缓存、临时产物及旧版 Node 文件
+/app/src/main/assets/linux/*.part
 /runtime/.cache/
 /app/src/main/jniLibs/*/libnovel_node.so
 /app/src/main/jniLibs/*/libnovel_node.so.part

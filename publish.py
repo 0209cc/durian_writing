@@ -19,10 +19,10 @@ EXTRA = """.editorconfig .gitignore app/.gitignore app/proguard-rules.pro app/bu
 engine/.gitignore engine/agent.js engine/agent.test.mjs engine/book.js engine/build.mjs
 engine/compat.js engine/openai.js engine/package-lock.json engine/package.json engine/platform.js
 gradle.properties gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties gradlew gradlew.bat
-harness/NOTICES.txt harness/build.py harness/linux.py harness/package-lock.json harness/package.json harness/smoke.py
+harness/NOTICES.txt harness/build.py harness/package-lock.json harness/package.json harness/smoke.py
 runtime/tawcroot/LICENSE.MIT runtime/tawcroot/README.md runtime/tawcroot/SHA256SUMS runtime/tawcroot/build.py
-runtime/agent.mjs runtime/bridge.mjs runtime/cordis.patch.yml runtime/package.json
-runtime/native.py runtime/native.sha256 runtime/prepare.py runtime/test_bridge.py settings.gradle publish.py""".split()
+runtime/build_linux.py runtime/linux_rootfs.py runtime/linux_dsh.py runtime/locks/package.json
+runtime/locks/package-lock.json runtime/test_bridge.py settings.gradle publish.py""".split()
 
 
 def check(condition, message):

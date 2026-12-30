@@ -21,10 +21,13 @@ class EngineExtensionsTest {
             true,
         )
 
-    @Test fun installOutputDoesNotExposeProxy() {
-        assertEquals("added 666 packages in 2m", installOutput("added 666 packages in 2m"))
-        assertFalse(installOutput("npm http fetch GET https://test:secret@proxy/path").contains("secret"))
-        assertFalse(installOutput("npm error request failed sk-key").contains("sk-key"))
+    @Test fun longBookPreservesSurrogatePairs() {
+        val raw = "{\"正文\":\"" + "星🌟河".repeat(25) + "\"}"
+        val chunks = writingChunks(raw, 5).toList()
+        assertTrue(chunks.dropLast(1).all { it.startsWith('+') })
+        assertTrue(chunks.last().startsWith('='))
+        assertEquals(raw, chunks.joinToString("") { it.drop(1).toByteArray().decodeToString() })
+        assertEquals(listOf(raw), writingChunks(raw).toList())
     }
 
     @Test

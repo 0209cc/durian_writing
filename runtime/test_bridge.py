@@ -1,155 +1,243 @@
-"""在 Linux 测试环境传入 Node 路径及独立工作目录，使用 npm 全局安装的 DSH。"""
+"""Offline integration test. Usage: python test_bridge.py NODE SCRATCH_DIR [DSH_PACKAGE_DIR].
 
+Use the packaged CLI in SCRATCH_DIR/node_modules or supply an npm installation.
+The JS test client uses the same `ws` dependency as DSH. Only model/MCP replies
+are fixtures; the CLI, HTTP authentication, WS, session and agent loop are real.
+"""
 import json
 import os
-import pathlib
+from pathlib import Path
+import shutil
 import subprocess
 import sys
-import threading
-
-here = pathlib.Path(__file__).resolve().parent
-node, root = sys.argv[1], pathlib.Path(sys.argv[2])
-subprocess.run([sys.executable, str(here / "prepare.py"), str(root)], check=True)
-pkg = pathlib.Path(subprocess.check_output(["npm", "root", "-g"], text=True).strip()) / "@deepseek-ai/dsh"
-version = json.loads((pkg / "package.json").read_text("utf8"))["version"]
-modules = root / "node_modules"
-if not modules.exists():
-    modules.symlink_to(pkg / "node_modules", target_is_directory=True)
-assert modules.resolve() == (pkg / "node_modules").resolve()
-os.environ["WRITING_LINUX"] = "tawcroot"
-cli = [node, "--import", "./bridge.mjs", str(pkg / "lib/bin.js"), "--profile", "writing"]
+import tempfile
 
 
-def frames(result):
-    lines = result.stdout.splitlines()
-    logs = [line for line in lines if not line.startswith("DSH/1 ")]
-    assert not any(line.startswith("dsh: writing ready") for line in logs)
-    assert not any("窗边的猫" in line or "原稿.md" in line for line in logs)
-    rows = [json.loads(line[6:]) for line in lines if line.startswith("DSH/1 ")]
-    assert rows[0] == dict(type="ready", value=version)
-    return rows
+CLIENT = r'''
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { WebSocket } from 'ws'
 
-# 后面的测试直接修改本轮数据和工具调用所以输入列表会跟着更新
-turn = dict(
-    model="test",
-    system="测试",
-    history=[],
-    notes="",
-    chapters=[dict(title="一", body="窗边的猫", summary="")],
-    currentIndex=0,
-    prompt="测试",
-)
-call = dict(id="r1", type="function", function=dict(name="read_chapter", arguments="{}"))
-inputs = [
-    turn,
-    dict(choices=[dict(message=dict(tool_calls=[call]), finish_reason="tool_calls")]),
-    dict(choices=[dict(message=dict(content="OK"), finish_reason="stop")]),
-]
+const [cli, version] = process.argv.slice(2)
+const proc = spawn(process.execPath, ['--import', './bridge.mjs', cli, 'web',
+  '--host', '127.0.0.1', '--port', '0', '--no-open'])
+const exited = once(proc, 'exit')
+const home = `turn-${proc.pid}`
+const ready = {type: 'ready', value: version}
+const logs = []
+const boot = Promise.withResolvers()
+const deadline = setTimeout(() => proc.kill(), 45000)
+proc.once('exit', () => boot.reject(Error('Web exited before ready')))
+for (const input of [proc.stdout, proc.stderr]) {
+  createInterface({input}).on('line', line => {
+    if (line.startsWith('dsh web: http://')) boot.resolve(new URL(line.slice('dsh web: '.length)))
+    else logs.push(line)
+  })
+}
 
-# 章节正文应出现在下一次请求里但不能出现在事件记录里
-result = subprocess.run(
-    cli,
-    cwd=root,
-    input="".join(json.dumps(i) + "\n" for i in inputs),
-    stdout=subprocess.PIPE,
-    encoding="utf8",
-    timeout=25,
-    check=True,
-)
-raw = frames(result)
-events = [json.loads(r["value"]) for r in raw if r["type"] == "event"]
-assert any(e['type'] == 'tool/call' and e['detail'] == 'read_chapter' for e in events)
-assert events[-1]["type"] == "turn/end" and events[-1]["detail"] == "completed"
-assert "窗边的猫" not in str(events)
-rows = [r for r in raw if r["type"] != "event"]
-print([r["type"] for r in rows])
-assert [r["type"] for r in rows] == ["ready", "request", "trace", "request", "answer"]
-assert "窗边的猫" in rows[3]["value"] and rows[4]["value"] == "OK"
+const sample = {
+  model: 'test', prompt: '测试', system: '写作', history: [{role: 'assistant', content: '上一轮'}],
+  notes: '', currentIndex: 0, chapters: [{title: '一', body: '窗边的猫', summary: ''}],
+}
+const skill = {name: '中文小说创作', description: '用于续写和拆书', body: '核实人物所知与伏笔回收条件。'}
+const remote = {name: 'mcp_subagent', description: '测试子代理', parameters: {type: 'object', properties: {}}}
+const privateText = /窗边的猫|原稿\.md|上一轮|伏笔回收条件|嵌套结果/
+const completion = content => ({choices: [{message: {content}, finish_reason: 'stop'}]})
+function invoke(name, args = {}) {
+  const call = {id: 'r1', type: 'function', function: {name, arguments: JSON.stringify(args)}}
+  return {choices: [{message: {tool_calls: [call]}, finish_reason: 'tool_calls'}]}
+}
 
-# 修改附件后应先收到改好的副本再收到最终回复
-turn["files"] = [dict(name="原稿.md", text="窗边的猫")]
-call["function"] = dict(name="edit_file", arguments=json.dumps(dict(name="原稿.md", before="猫", after="灯")))
-result = subprocess.run(
-    cli,
-    cwd=root,
-    input="".join(json.dumps(i) + "\n" for i in inputs),
-    stdout=subprocess.PIPE,
-    encoding="utf8",
-    timeout=25,
-    check=True,
-)
-raw = frames(result)
-events = [json.loads(r["value"]) for r in raw if r["type"] == "event"]
-assert events[-1]["type"] == "turn/end" and events[-1]["detail"] == "completed"
-assert "窗边的猫" not in str(events)
-rows = [r for r in raw if r["type"] != "event"]
-assert [r["type"] for r in rows] == ["ready", "request", "trace", "request", "file", "answer"]
-assert json.loads(rows[4]["value"]) == dict(name="原稿.md", text="窗边的灯")
-print("Node attachment edit passed")
+async function connect(url, headers, turn, split = false) {
+  const ws = new WebSocket(url, {headers})
+  const frames = []
+  const events = []
+  let pending
+  ws.on('message', data => {
+    const frame = JSON.parse(data)
+    if (pending) { pending.resolve(frame); pending = undefined }
+    else frames.push(frame)
+  })
+  ws.on('close', () => pending?.reject(Error('unexpected close')))
+  await once(ws, 'open')
+  const send = value => ws.send(JSON.stringify(value))
+  async function read(type) {
+    while (true) {
+      if (!frames.length) assert.equal(ws.readyState, WebSocket.OPEN)
+      const frame = frames.length ? frames.shift() : await (pending = Promise.withResolvers()).promise
+      if (frame.type !== 'event') {
+        assert.equal(frame.type, type)
+        return frame.value
+      }
+      assert(!privateText.test(frame.value))
+      const event = JSON.parse(frame.value)
+      assert.equal(event.seq, events.length)
+      events.push(event)
+    }
+  }
+  assert.equal(await read('ready'), version)
+  if (split) {
+    const raw = JSON.stringify(turn)
+    assert(Buffer.byteLength(raw) > 16 * 1024 * 1024)
+    for (let offset = 0; offset < raw.length; offset += 1000000) {
+      const end = offset + 1000000
+      const piece = (end < raw.length ? '+' : '=') + raw.slice(offset, end)
+      await new Promise((resolve, reject) => ws.send(piece, error => error ? reject(error) : resolve()))
+    }
+  } else send(turn)
+  return {ws, send, read, events,
+    request: async () => JSON.parse(await read('request')),
+    finish: async (text = 'OK', file) => {
+      send(completion(text))
+      if (file) assert.deepEqual(JSON.parse(await read('file')), file)
+      assert.equal(await read('answer'), text)
+      assert.equal(events.at(-1).type, 'turn/end')
+      assert.equal(events.at(-1).detail, 'completed')
+      ws.close()
+    },
+  }
+}
 
-# 仅在调用技能后发送技能正文
-name = "中文小说创作"
-turn["skills"] = [dict(name=name, description="用于续写和拆书", body="核实人物所知与伏笔回收条件。")]
-call["function"] = dict(name="skill", arguments=json.dumps(dict(name=name)))
-result = subprocess.run(
-    cli,
-    cwd=root,
-    input="".join(json.dumps(i) + "\n" for i in inputs),
-    stdout=subprocess.PIPE,
-    encoding="utf8",
-    timeout=25,
-    check=True,
-)
-rows = [r for r in frames(result) if r["type"] != "event"]
-assert [r["type"] for r in rows] == ["ready", "request", "trace", "request", "answer"]
-assert name in rows[1]["value"] and "伏笔回收条件" not in rows[1]["value"]
-assert rows[2]["value"] == "使用技能 · " + name
-assert "伏笔回收条件" in rows[3]["value"] and rows[-1]["value"] == "OK"
-print("Node built-in skill lookup passed")
+try {
+  const launch = await boot.promise
+  const origin = launch.origin
+  assert.equal(launch.hostname, '127.0.0.1')
+  assert(launch.searchParams.has('token'))
+  const health = origin + '/api/writing/health'
+  const url = origin.replace('http:', 'ws:') + '/api/writing/turn'
+  assert.equal((await fetch(health, {method: 'POST'})).status, 401)
+  const unauth = new WebSocket(url)
+  const [, denial] = await once(unauth, 'unexpected-response')
+  assert.equal(denial.statusCode, 401)
+  denial.resume()
+  const login = await fetch(launch, {redirect: 'manual'})
+  assert.equal(login.status, 303)
+  const headers = {Cookie: login.headers.get('set-cookie').split(';', 1)[0], Origin: origin}
+  const probe = await fetch(health, {method: 'POST', headers})
+  assert.equal(probe.status, 200)
+  assert.deepEqual(await probe.json(), ready)
+  console.log('Authenticated DSH Web', version, 'HTTP and WS admission passed')
+  const start = input => connect(url, headers, input)
+  const parent = await start({...sample, remote: [remote], skills: [skill]})
+  const request = await parent.request()
+  assert.deepEqual(request.messages.map(m => m.content), ['写作', '上一轮', '测试'])
+  assert.equal(request.model, 'test')
+  assert(JSON.stringify(request).includes(skill.name) && !JSON.stringify(request).includes(skill.body))
+  parent.send(invoke(remote.name))
+  assert.deepEqual(JSON.parse(await parent.read('mcp')), {name: remote.name, args: {}})
 
-# 模拟真实手机的交互管道，而非预先把整轮输入写入并关闭。
-with subprocess.Popen(cli, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                      stderr=subprocess.PIPE, encoding='utf8') as proc:
-    errors = []
-    stderr = threading.Thread(target=lambda: errors.extend(proc.stderr))
-    stderr.start()
-    deadline = threading.Timer(25, proc.kill)
-    deadline.start()
-    try:
-        turn['history'] = [dict(role='assistant', content='上一轮')]
-        events = []
-        for line in proc.stdout:
-            if not line.startswith('DSH/1 '):
-                continue
-            frame = json.loads(line[6:])
-            if frame['type'] == 'ready':
-                assert frame['value'] == version
-                response = turn
-            elif frame['type'] == 'event':
-                events.append(json.loads(frame['value']))
-                continue
-            elif frame['type'] == 'request':
-                body = json.loads(frame['value'])
-                assert [m['content'] for m in body['messages']] == ['测试', '上一轮', '测试']
-                response = inputs[-1]
-            elif frame['type'] == 'answer':
-                assert frame['value'] == 'OK'
-                proc.stdin.close()
-                break
-            else:
-                continue
-            proc.stdin.write(json.dumps(response) + '\n')
-            proc.stdin.flush()
-        else:
-            raise AssertionError('CLI exited without an answer')
-        assert proc.wait(4) == 0
-        assert events[-1]['type'] == 'turn/end' and events[-1]['detail'] == 'completed'
-        stderr.join()
-        assert '上一轮' not in ''.join(errors)
-        assert not (root / f'turn-{proc.pid}').exists()
-        print('Interactive CLI history, logs, exit and cleanup passed')
-    finally:
-        deadline.cancel()
-        if proc.poll() is None:
-            proc.kill()
-        stderr.join()
+  // The parent is blocked awaiting Android's MCP reply. A nested call must
+  // still progress on the same Web process without seeing its parent's tools.
+  const child = await start({...sample, model: 'other', history: [], chapters: [{title: '二', body: '夜灯'}]})
+  const nested = await child.request()
+  assert.equal(nested.model, 'other')
+  assert(!privateText.test(JSON.stringify(nested)))
+  assert.deepEqual(nested.tools.map(t => t.function.name).sort(), [
+    'edit_file','list_chapters','list_files','read_chapter','read_file','read_notes','search_book','write_file',
+  ])
+  child.send(invoke('read_chapter'))
+  await child.read('trace')
+  const nested2 = await child.request()
+  assert(JSON.stringify(nested2).includes('夜灯') && !privateText.test(JSON.stringify(nested2)))
+  await child.finish('嵌套结果')
+  parent.send({result: '嵌套结果'})
+  await parent.read('trace')
+  const followup = await parent.request()
+  assert.equal(followup.model, 'test')
+  assert(JSON.stringify(followup).includes('嵌套结果'))
+  await parent.finish()
+  console.log('Nested MCP, model, tool and session isolation passed')
+
+  for (const [name, args, input, expected] of [
+    ['read_chapter', {}, {}, '窗边的猫'],
+    ['edit_file', {name: '原稿.md', before: '猫', after: '灯'}, {files: [{name: '原稿.md', text: '窗边的猫'}]}, '已生成副本'],
+    ['skill', {name: skill.name}, {skills: [skill]}, skill.body],
+  ]) {
+    const turn = await start({...sample, ...input})
+    const initial = await turn.request()
+    assert(!JSON.stringify(initial).includes(expected))
+    turn.send(invoke(name, args))
+    const trace = await turn.read('trace')
+    if (name === 'skill') assert.equal(trace, '使用技能 · ' + skill.name)
+    assert(JSON.stringify(await turn.request()).includes(expected))
+    assert(turn.events.some(e => e.type === 'tool/call' && e.detail === name))
+    await turn.finish('OK', input.files && {name: '原稿.md', text: '窗边的灯'})
+  }
+  console.log('Chapter, attachment copy, skill, and redacted DSH events passed')
+
+  const large = await connect(url, headers, {...sample, chapters: [
+    {title: '长篇', body: '字'.repeat(6000000) + '正文终点'},
+  ]}, true)
+  await large.request()
+  large.send(invoke('read_chapter', {offset: 6000000}))
+  await large.read('trace')
+  assert(JSON.stringify(await large.request()).includes('正文终点'))
+  await large.finish()
+  console.log('Multipart initial manuscript over 16 MiB passed')
+
+  const dropped = await start(sample)
+  await dropped.request()
+  dropped.ws.terminate()
+  const cancelled = await start({...sample, remote: [remote]})
+  await cancelled.request()
+  cancelled.send(invoke(remote.name))
+  await cancelled.read('mcp')
+  const closing = once(cancelled.ws, 'close')
+  cancelled.send({type: 'cancel'})
+  await closing
+  const retry = await start(sample)
+  assert(!(await retry.request()).tools.some(t => t.function.name === remote.name))
+  await retry.finish()
+  assert(existsSync(home))
+  for (const path of readdirSync(home, {recursive: true, withFileTypes: true})) {
+    if (path.isFile()) assert(!privateText.test(readFileSync(`${path.parentPath}/${path.name}`, 'utf8')))
+  }
+  console.log('Disconnect, cancel, retry and memory-only data passed')
+  const interrupted = await start(sample)
+  await interrupted.request()
+  proc.stdin.end()
+  assert.deepEqual(await exited, [0, null])
+  assert(!existsSync(home))
+  assert(!privateText.test(logs.join('\n')))
+  console.log('Parent EOF during active request, shutdown and cleanup passed')
+} catch (error) {
+  console.error(logs.join('\n').replace(/token=\S+/g, 'token=<redacted>'))
+  throw error
+} finally {
+  clearTimeout(deadline)
+  if (proc.exitCode === null) proc.kill()
+}
+'''
+
+
+def main():
+    node, root = sys.argv[1], Path(sys.argv[2]).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    package = (Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else root / 'node_modules/@deepseek-ai/dsh')
+    if not package.is_dir() and len(sys.argv) == 3:
+        package = Path(subprocess.check_output(['npm', 'root', '-g'], text=True).strip()) / '@deepseek-ai/dsh'
+    version = json.loads((package / 'package.json').read_bytes())['version']
+    assert version == '0.4.0-rc.2', version
+    assets = Path(__file__).resolve().parents[1] / 'app/src/main/assets/bridge'
+    with tempfile.TemporaryDirectory(dir=root) as directory:
+        work = Path(directory)
+        for file in assets.iterdir():
+            if file.is_file():
+                shutil.copyfile(file, work / file.name)
+        modules = package / 'node_modules'
+        if not (modules / '@deepseek-ai/dsh-llm').is_dir():
+            modules = package.parents[1]
+        if not (root / 'node_modules').resolve() == modules.resolve():
+            (work / 'node_modules').symlink_to(modules, target_is_directory=True)
+        env = {k: v for k, v in os.environ.items()
+               if k.upper() in ('SYSTEMROOT', 'PATH', 'WINDIR', 'TEMP', 'TMP', 'COMSPEC', 'PATHEXT')}
+        env.update(WRITING_LINUX='tawcroot', HOME=directory, USERPROFILE=directory, DSH_HOME=str(work / 'isolated'))
+        subprocess.run([node, '--input-type=module', '-', str(package / 'lib/bin.js'), version],
+                       input=CLIENT.encode('utf8'), cwd=work, env=env, check=True, timeout=55)
+
+
+if __name__ == '__main__':
+    main()

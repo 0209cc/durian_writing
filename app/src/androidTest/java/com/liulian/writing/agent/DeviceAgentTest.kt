@@ -1,7 +1,12 @@
 package com.liulian.writing
 
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -16,18 +21,19 @@ class DeviceAgentTest {
         org.junit.Assume.assumeTrue(app.packageName.endsWith(".testengine"))
         val root = app.noBackupFilesDir.resolve("harness")
         val staging = root.resolve("staging")
-        val port = InstrumentationRegistry.getArguments().getString("proxyPort")?.toInt()
         val original = java.net.ProxySelector.getDefault()
-        if (port != null) java.net.ProxySelector.setDefault(object: java.net.ProxySelector() {
-            override fun select(uri: java.net.URI) = listOf(java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", port)))
+        // 所有遵循 Android 代理的外部请求都会失败。本机回环必须直连。
+        java.net.ProxySelector.setDefault(object: java.net.ProxySelector() {
+            override fun select(uri: java.net.URI) = error("No network during deployment")
             override fun connectFailed(uri: java.net.URI, sa: java.net.SocketAddress, ioe: java.io.IOException) = Unit
         })
+        suspend fun waitIdle(engine: Harness) = kotlinx.coroutines.withTimeout(300000) {
+            while (engine.progress.isNotBlank()) kotlinx.coroutines.delay(100)
+        }
         try {
         val harness = Harness(app, this)
         harness.install()
-        kotlinx.coroutines.withTimeout(1300000) {
-            while (harness.progress.isNotBlank()) kotlinx.coroutines.delay(100)
-        }
+        waitIdle(harness)
         assertTrue(harness.problem + harness.logs.takeLast(16), harness.available && harness.active)
         assertFalse(staging.exists())
         val installed = root.resolve("current")
@@ -41,17 +47,42 @@ class DeviceAgentTest {
         } finally {
             java.nio.file.Files.delete(link.toPath())
         }
-        assertTrue(harness.logs.any { "added " in it && "packages" in it })
-        assertTrue(harness.logs.any { it == harness.version })
+        assertTrue(harness.logs.containsAll(listOf("ubuntu 24.04", "v$nodeVersion", dshVersion).map { "stdout │ $it" }))
+        assertTrue(harness.logs.any { it.startsWith("$ ") && "libtawcroot.so" in it && "--import ./bridge.mjs" in it })
+        assertTrue(harness.logs.any { "dsh web: http://127.0.0.1:" in it && "[已脱敏]" in it })
+        assertFalse(harness.logs.any { "token=" in it })
+        assertTrue(harness.logs.any { "/api/writing/health 200" in it })
+        val runtime = LinuxRuntime(java.io.File(app.applicationInfo.nativeLibraryDir), android.os.Build.SUPPORTED_64_BIT_ABIS.first())
+        val checkTools = runtime.process(installed, listOf("/usr/bin/bash", "-ec",
+            "dpkg --print-architecture; apt --version; npm --version; dsh --version"))
+            .redirectErrorStream(true).start()
+        try {
+            assertTrue(checkTools.waitFor(60, java.util.concurrent.TimeUnit.SECONDS))
+            val lines = checkTools.inputStream.bufferedReader().readLines()
+            assertEquals(lines.toString(), 0, checkTools.exitValue())
+            assertTrue(lines.toString(), lines.any { it == "amd64" || it == "arm64" })
+            assertTrue(lines.any { it.startsWith("apt ") })
+            assertTrue(lines.containsAll(listOf("11.19.1", dshVersion)))
+            android.util.Log.i("NovelEngineCheck", lines.toString())
+        } finally { checkTools.destroyForcibly() }
+        assertFalse(root.resolve("previous").exists())
+        val probe = EngineConsole()
+        val missing = probe.start(runtime.process(installed, listOf("/usr/bin/bash", "-c", "cat /no-such-log-probe")))
+        probe.drain(missing.errorStream, true)
+        assertNotEquals(0, missing.waitFor())
+        assertTrue(probe.entries.any { it.tone == LogTone.Error && "stderr │ cat:" in it.text && "/no-such-log-probe" in it.text })
         assertTrue(harness.logs.none { "turn/end" in it })
         assertFalse(installed.resolve("rootfs/opt/cache").exists())
-        assertEquals(engineMB(installed.resolve("rootfs/$linuxPackage").installedBytes()), harness.installSize)
+        assertEquals(engineMB(installed.resolve("rootfs/opt/dsh").installedBytes()), harness.installSize)
         android.util.Log.i("NovelEngineCheck", "${harness.version} ${harness.installSize} ${harness.logs.takeLast(10)}")
+        harness.stop()
+        waitIdle(harness)
+        assertFalse(harness.active)
+        check(installed.renameTo(root.resolve("previous")))
+        check(installed.mkdir()) // 模拟切换目录后、写入验证标记前进程被系统终止
         val restored = Harness(app, this)
         restored.restore()
-        kotlinx.coroutines.withTimeout(60000) {
-            while (restored.progress.isNotBlank()) kotlinx.coroutines.delay(100)
-        }
+        waitIdle(restored)
         assertTrue(restored.logs.toString(), restored.problem.isEmpty() && restored.active)
         assertEquals(harness.version, restored.version)
         assertEquals(harness.installSize, restored.installSize)
@@ -61,6 +92,15 @@ class DeviceAgentTest {
             val desk = AgentDesk(book, { book }, {}, {}, { next, _ -> book = next }) { error("unexpected delegate") }
             val input = JSONObject(book.agentInput(Route(model = "test"), "", "给第二章添加一个章节名"))
                 .put("remote", org.json.JSONArray(agentDefinitionsFor(DraftAccess.Ask)))
+            val requested = CompletableDeferred<Unit>()
+            val cancelled = launch {
+                restored.turn(input.toString(), {}, mcp = { error("unexpected tool") }) {
+                    requested.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+            withTimeout(30000) { requested.await(); cancelled.cancelAndJoin() }
+            assertTrue(restored.active)
             var round = 0
             var approvals = 0
             fun call(name: String, args: String): String {
@@ -94,7 +134,23 @@ class DeviceAgentTest {
             assertTrue(restored.active)
         }
         assertTrue(restored.logs.any { "turn/end completed" in it })
+        val invalid = runCatching {
+            restored.turn("""{"prompt":"后文原稿"}""", {}, mcp = { error("unexpected tool") }) { error("unexpected request") }
+        }
+        assertTrue(invalid.isFailure)
+        withTimeout(5000) {
+            while (restored.logs.none { "stderr │     at run (" in it && "agent.mjs:" in it }) kotlinx.coroutines.delay(50)
+        }
+        assertTrue(restored.logs.any { "stderr │ DSH turn failed: Error: Invalid input" in it })
         val work = installed.resolve("rootfs/root")
+        assertFalse(restored.logs.any { "token=" in it || "夜渡" in it || "后文原稿" in it })
+        restored.start() // 运行中重启，旧进程必须退出再创建下一个服务。
+        waitIdle(restored)
+        assertTrue(restored.problem, restored.active)
+        assertEquals(2, restored.logs.count { "/api/writing/health 200" in it })
+        restored.stop()
+        waitIdle(restored)
+        assertFalse(restored.active)
         assertFalse(work.listFiles()!!.any { it.name.startsWith("turn-") })
         val prefs = Extensions(skills = listOf(SkillDoc("观察", "检查", "找出叙事视角", true)))
         Vault(app, extensions = true).store(prefs.encode())
