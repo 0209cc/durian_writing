@@ -6,6 +6,8 @@
 
 在 Android 手机上写长篇小说。离线写正文，随手整理素材，也可以请 AI 帮你审稿。
 
+本项目禁止任何倒卖行为，可进行二次开发，但需遵循同样的开源协议。
+
 [下载安卓版](https://github.com/0209cc/durian_writing/releases/latest)　·　[功能一览](#功能一览)　·　[快速上手](GUIDE.md)　·　[开源许可](LICENSE)
 
 </div>
@@ -13,12 +15,6 @@
 适用于 Android 8.0 及以上，无需注册。书库可在本地备份，也可每天自动备份或上传到 WebDAV。使用 AI 时，相关内容会发送给你选择的模型服务，可能产生费用。
 
 > 从调试版迁移？正式版签名不同，不能直接覆盖。请先[备份并检查书库](GUIDE.md#备份与迁移)，再卸载旧版。
-
-## [1.0.1 · 构建 61](https://github.com/0209cc/durian_writing/releases/tag/v1.0.1-build.61)
-
-**更新**：智能体可调整目录、书名、简介和封面。新建大纲卡、情节卡和角色卡改用小幅水墨按钮。本机引擎使用国内 npm 镜像，可在日志下查看运行环境。
-
-**修复**：解决部分设备安装时的 `getaddrinfo EBUSY`。从书架重新打开作品默认进入章节，返回子页面的上一级时保留当前标签。恢复码字设置、模型和技能说明。更多变化见「我的 → 关于与更新 → 更新与修复」。
 
 ## 功能一览
 
@@ -60,15 +56,7 @@
 python runtime/native.py --node-only
 ./gradlew :app:assembleDebug
 ```
-
-Windows 下使用 `gradlew.bat`。完整源码包已包含运行文件，可跳过还原步骤。
-
-本机引擎仅支持 Android 10+ 的 ARM64 和 x86_64 设备。应用通过 [tawcroot](runtime/tawcroot/README.md) 启动最小 Debian 11 环境，在设备上用 Node 24.22.3 和 npm 11.17.0 执行 `npm install -g @deepseek-ai/dsh`，从 [npmmirror 国内镜像](https://registry.npmmirror.com/) 下载[官方 CLI](https://github.com/deepseek-ai/deepseek-harness)。仅在安装时将 Android 解析的镜像站和 CDN 地址提供给 npm，保留 TLS 证书校验。沿用手机网络、VPN 和系统 HTTP 代理，不使用电脑上的固定地址。禁用安装脚本、审计和捐赠提示。版本由 npm 解析，升级后若与写作桥不兼容，启动校验会失败。
-
-校验全局命令、版本与 `writing` 配置启动结果后才启用。按需启动 CLI，不开放本地网络端口。tawcroot 不是安全沙箱，不向模型开放 shell。安装大小为 DSH 包目录及依赖的普通文件字节总和，不含 Linux、Node、npm、下载缓存或文件系统开销。日志保留最近 300 行经脱敏的进程输出、退出状态和真实会话事件。QuickJS 仅用于 JVM 回归测试，不进 APK。
-
-重制 Linux 层用 `python harness/linux.py --work <缓存目录>`；更新写作桥用 `python runtime/prepare.py`。用 `python runtime/tawcroot/build.py --verify` 核对双架构启动文件。设备测试请加 `-PisolatedEngineTest`，使用独立测试包，不覆盖正式书库。
-
 ## 许可
 
-项目自有代码采用 [GPL-3.0-only](LICENSE)，书稿权利归作者。感谢 [DeepSeek Harness](harness/NOTICES.txt)、[Node.js](app/src/main/assets/native-notices.txt)、[Lucide](app/src/main/assets/lucide-license.txt)、[霞鹜文楷](app/src/main/assets/LXGWWenKaiGBScreen-OFL-1.1.txt) 和 [Noto Serif SC](app/src/main/assets/NotoSerifSC-OFL-1.1.txt)。第三方组件及素材保留各自许可。
+项目自有代码采用 [GPL-3.0-only](LICENSE)，书稿权利归作者。
+感谢 [DeepSeek Harness](harness/NOTICES.txt)、[Node.js](app/src/main/assets/native-notices.txt)、[Lucide](app/src/main/assets/lucide-license.txt)、[霞鹜文楷](app/src/main/assets/LXGWWenKaiGBScreen-OFL-1.1.txt) 和 [Noto Serif SC](app/src/main/assets/NotoSerifSC-OFL-1.1.txt)，第三方组件及素材保留各自许可。
