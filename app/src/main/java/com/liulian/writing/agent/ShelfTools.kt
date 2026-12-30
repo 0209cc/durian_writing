@@ -166,7 +166,7 @@ internal class ShelfTools(private val current: () -> Library, private val commit
                     !allow(
                         "列出$source · ${page.size} 本",
                         page.joinToString("\n") { it.label() },
-                        "下列书名、分组、章节数、作品 ID 和当前选中状态将发送给模型，不包含正文。",
+                        "作品清单及 ID 将发送给模型，不含正文",
                     )
             )
                 return refused
@@ -226,8 +226,8 @@ internal class ShelfTools(private val current: () -> Library, private val commit
             targets.joinToString("\n") {
                 (if (it.id == before.book.id) "当前作品 · " else "") + it.label() + "\nID：${it.id.shelfLabel()}"
             }
-        val switch = if (before.book.id == preview.book.id) "" else " 将切换到《${preview.book.title.shelfLabel()}》，原对话随原作品保留。"
-        val notice = if (restore) "保留作品原有章节、分组和对话。" else "不会永久删除。可在书架回收站恢复，或发送“恢复书架”恢复其中全部作品。"
+        val switch = if (before.book.id == preview.book.id) "" else "，将切换到《${preview.book.title.shelfLabel()}》"
+        val notice = if (restore) "保留章节、分组和对话" else "可从回收站恢复"
         if (!allow("$action · $scope${targets.size} 本", details, notice + switch)) return refused
         if (current() !== before) return error("书架或对话已变化，本次未操作，请重新确认。")
         // 回收时间以作者确认时为准，不能把等待确认的时间算进去。

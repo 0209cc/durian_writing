@@ -41,7 +41,7 @@ class MediaTest {
         assertTrue("设置" in route.copy(key = "").attachmentWarning(files))
         assertTrue("切换图文模型" in route.copy(vision = false).attachmentWarning(files))
         assertTrue("重新添加" in route.attachmentWarning(listOf(image.copy(sourceId = null))))
-        assertTrue("暂不支持" in route.attachmentWarning(listOf(ChatFile("文件.dat", "", "binary"))))
+        assertEquals("格式不支持，仅发送文件信息", route.attachmentWarning(listOf(ChatFile("文件.dat", "", "binary"))))
         val notice = route.attachmentNotice(files)
         assertTrue("models.example.org" in notice && route.model in notice)
         assertFalse("private" in notice || route.key in notice || id in notice)

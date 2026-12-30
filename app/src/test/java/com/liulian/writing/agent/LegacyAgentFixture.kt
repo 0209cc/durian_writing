@@ -6,6 +6,7 @@ import com.dokar.quickjs.quickJs
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
+// JVM compatibility fixtures only. No QuickJS code is linked into the Android app.
 internal suspend fun runDsh(
     source: String,
     input: String,

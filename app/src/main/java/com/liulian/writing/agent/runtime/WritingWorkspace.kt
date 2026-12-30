@@ -7,9 +7,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal enum class DraftAccess(val label: String, val hint: String) {
-    Read("只读", "只读稿、提建议，不写入作品或更改设置。"),
-    Ask("逐次确认", "追加正文、修改素材和设置前先确认。替换正文需完整修改权限。"),
-    Full("完整修改", "可直接改未定稿正文、素材、章纲与便签，或调整全局外观、排版及环境音。修改正文前保留旧稿。"),
+    Read("只读", "不能修改作品或设置"),
+    Ask("逐次确认", "修改前确认，正文仅可追加"),
+    Full("完整修改", "可直接修改作品和全局设置，定稿正文除外"),
 }
 
 internal data class DeskOptions(

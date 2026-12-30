@@ -191,10 +191,7 @@ private fun AutoMemory(vm: Notebook, book: Book) {
         },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text("自动提取", style = MaterialTheme.typography.titleMedium)
-            Note("AI 写入正文后，发送该章和前文名称提取记忆，可能计费。续写会引用全书有效记忆。")
-        }
+        Text("自动提取", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         Switch(book.autoMemory, null, enabled = !vm.busy)
     }
 }
@@ -241,13 +238,10 @@ private fun BookRecords(
                             Modifier.fillMaxWidth(),
                             progress = { covered.toFloat() / written.coerceAtLeast(1) },
                         )
-                        Note("共 ${chapters.size} 章，空章不计入覆盖率")
                     }
                     if (running) LineButton({ vm.memories.stopScan(book) }) { Text("停止核查") }
                     else InkButton({ confirm = true }, enabled = canScan, compact = true) { Text("通读全书核查") }
                 }
-                if (written == 0) Note("写下正文后即可通读全书。")
-                else if (extracting) Note("单章记忆提取完成后即可通读。") else if (scan == null) Note("逐章核对人物、时间线、称谓与伏笔。")
                 if (scan != null) {
                     ScanProgress(scan, stale)
                     if (scan.reports.isNotEmpty())
@@ -294,11 +288,10 @@ private fun BookRecords(
                         overflow = TextOverflow.Ellipsis,
                     )
                     when {
-                        vm.memories.active(book, ch) -> Note("提取中")
+                        vm.memories.active(book, ch) -> Text("提取中")
                         vm.memories.error(book, ch) != null ->
-                            Text("提取失败", style = MaterialTheme.typography.bodySmall, color = c.error)
-                        ch.body.isBlank() -> Note("尚无正文")
-                        memory == null -> Note(if (ch.memory == null) "未提取" else "正文已改，待更新")
+                            Text("提取失败", color = c.error)
+                        memory == null && ch.body.isNotBlank() -> Text(if (ch.memory == null) "未提取" else "待更新")
                     }
                     Icon(InkIcon.ChevronRight, null, Modifier.size(18.dp), tint = c.onSurfaceVariant)
                 }
@@ -321,10 +314,10 @@ private fun BookRecords(
                 val resume = scan != null && !stale && scan.done in 1 until scan.total
                 Text(
                     buildString {
-                        append("通读《${book.title}》会按章分段，将全部 $written 章非空正文、故事记忆与相关设定发送给文本模型，核对人物、时间线、称谓与伏笔。")
-                        if (resume) append("本次从未完成章节继续。")
-                        else if (!scan?.reports.isNullOrEmpty()) append("重新通读将替换上次核查报告。")
-                        append("\n\n每段分别提取和核查，可能多次计费。逐章更新记忆，不会修改正文。可随时停止，已完成的章节会保留。")
+                        append("《${book.title}》共 $written 章有正文。正文、记忆和相关设定将分段发给模型，可能多次计费。")
+                        if (resume) append("从未完成章节继续。")
+                        else if (!scan?.reports.isNullOrEmpty()) append("将替换上次报告。")
+                        append("逐章更新记忆，不改正文。")
                     }
                 )
             },
@@ -358,7 +351,7 @@ private fun ScanProgress(scan: ScanState, stale: Boolean) {
             progress = { scan.done.toFloat() / scan.total.coerceAtLeast(1) },
             color = c.tertiary,
         )
-        Note("离开本页不会中断核查。")
+        Note("离开后继续核查")
     }
     if (scan.status.isNotBlank())
         Text(
@@ -370,7 +363,7 @@ private fun ScanProgress(scan: ScanState, stale: Boolean) {
     if (stale) StaleWarning()
 }
 
-@Composable private fun StaleWarning() = Text("核查报告已过期，请重新通读全书。", color = MaterialTheme.colorScheme.error)
+@Composable private fun StaleWarning() = Text("报告已过期，请重新通读", color = MaterialTheme.colorScheme.error)
 
 @Composable
 private fun ReportText(report: ScanReport) {
@@ -443,13 +436,13 @@ private fun ChapterRecords(vm: Notebook, book: Book, chapter: Chapter, scan: Sca
         when {
             busy -> {
                 InkProgress(Modifier.fillMaxWidth())
-                Note("正在提取，离开本页不会中断。")
+                Note("提取中，离开后继续")
             }
             error != null -> Text(error, color = c.error)
-            chapter.body.isBlank() -> Note("本章还没有正文。可在上方选择已写好的章节。")
-            memory == null -> Note(if (chapter.memory == null) "还没有本章记忆。" else "正文已修改，旧记忆已暂停引用。请重新提取。")
+            chapter.body.isBlank() -> Note("本章暂无正文")
+            memory == null -> Note(if (chapter.memory == null) "本章暂无记忆" else "正文已改，旧记忆已停用，请重新提取")
         }
-        if (editable && !busy && chapter.body.isNotBlank()) Note("提取会分段发送本章正文及前文名称，可能多次计费。")
+        if (editable && !busy && chapter.body.isNotBlank()) Note("分段发送本章正文和前文名称，可能多次计费。")
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -493,7 +486,7 @@ private fun ChapterRecords(vm: Notebook, book: Book, chapter: Chapter, scan: Sca
         InkAlert(
             onDismissRequest = { clear = false },
             title = { Text("清除本章记忆？") },
-            text = { Text("只清除《${chapter.title}》的自动摘录，正文、手动设定和其他章节不变。") },
+            text = { Text("仅清除《${chapter.title}》的自动摘录。") },
             confirmButton = {
                 TextButton({
                     val live = vm.book
@@ -532,7 +525,6 @@ private fun Timeline(book: Book, index: Int, show: (String) -> Unit) {
     val threads = remember(book.story) { book.story.threads.groupBy { it.chapterId } }
     val resolved = remember(book.story) { book.story.threads.groupBy { it.resolvedId } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
-        item { Note("按章节倒序排列，点章节查看记忆。") }
         items(index + 1, key = { book.chapters[index - it].id }) { offset ->
             val ch = book.chapters[index - offset]
             val data = ch.validMemory()
@@ -573,7 +565,7 @@ private fun Timeline(book: Book, index: Int, show: (String) -> Unit) {
 private fun RelationshipGraph(book: Book, index: Int, show: (String) -> Unit) {
     val edges = remember(book, index) { book.relations(index) }
     if (edges.isEmpty()) {
-        Text("所选范围内还没有关系记录。可提取章节记忆，或在人物状态中添加两人的关系。", Modifier.padding(vertical = 18.dp))
+        Text("所选范围暂无关系记录", Modifier.padding(vertical = 18.dp))
         return
     }
     val names =

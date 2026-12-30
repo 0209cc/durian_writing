@@ -114,7 +114,7 @@ internal fun WritingInputPanel(input: WritingInput, change: (WritingInput) -> Un
     PaperSheet("智能输入", close) {
         val c = MaterialTheme.colorScheme
         @Composable
-        fun option(title: String, example: String, checked: Boolean, set: (Boolean) -> WritingInput) {
+        fun option(title: String, checked: Boolean, set: (Boolean) -> WritingInput) {
             Row(
                 Modifier.fillMaxWidth()
                     .clip(MaterialTheme.shapes.medium)
@@ -122,22 +122,19 @@ internal fun WritingInputPanel(input: WritingInput, change: (WritingInput) -> Un
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleSmall)
-                    Text(example, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
-                }
+                Text(title, Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.titleSmall)
                 Switch(checked, onCheckedChange = null)
             }
         }
         Text("分段", color = c.primary, style = MaterialTheme.typography.labelLarge)
-        option("回车换两行", "段落之间留一行空白", input.doubleBreak) { input.copy(doubleBreak = it) }
-        option("逗号换句号", "在逗号后回车，把逗号改成句号", input.comma) { input.copy(comma = it) }
-        option("换行补句号", "在文字后回车，为上一句补上句号", input.period) { input.copy(period = it) }
+        option("回车时段间空一行", input.doubleBreak) { input.copy(doubleBreak = it) }
+        option("换行时逗号改句号", input.comma) { input.copy(comma = it) }
+        option("换行时补句号", input.period) { input.copy(period = it) }
         HorizontalDivider()
         Text("对话与标点", color = c.primary, style = MaterialTheme.typography.labelLarge)
-        option("对话标准句式", "在文字后输入冒号，自动进入双引号，回车结束对话", input.dialogue) { input.copy(dialogue = it) }
-        option("换行跳出符号", "在右引号、右括号等符号前回车，换到符号外", input.exitPair) { input.copy(exitPair = it) }
-        option("标点符号补全", "输入左引号、左括号等，自动补齐另一半", input.complete) { input.copy(complete = it) }
+        option("冒号后加双引号，回车结束对话", input.dialogue) { input.copy(dialogue = it) }
+        option("换行时跳出成对符号", input.exitPair) { input.copy(exitPair = it) }
+        option("自动补全成对符号", input.complete) { input.copy(complete = it) }
     }
 }
 

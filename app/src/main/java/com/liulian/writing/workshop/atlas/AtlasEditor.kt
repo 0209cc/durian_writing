@@ -333,7 +333,6 @@ internal fun AtlasEditor(vm: Notebook, store: AtlasStore, initial: AtlasMap, lea
                     }
                 }
                 LineButton({ desk.sheet = "grid" }, Modifier.fillMaxWidth()) { Text("格网与吸附") }
-                Text("双指平移、缩放，点百分比复位。左右滑动底栏切换工具，再点当前工具调色。选择工具可移动、缩放和旋转图元。", style = MaterialTheme.typography.bodyMedium)
             }
         "ink" ->
             AtlasStyle(picked ?: desk.brush, desk.map.background, ::close) { mark ->
@@ -346,7 +345,7 @@ internal fun AtlasEditor(vm: Notebook, store: AtlasStore, initial: AtlasMap, lea
             InkAlert(
                 onDismissRequest = ::close,
                 title = { Text(if (failure) "仍有更改未保存" else "清空画布？") },
-                text = { Text(if (failure) "请检查存储空间。若直接离开，未保存的内容会丢失。" else "保留纸色，清除全部图元，可撤销。") },
+                text = { Text(if (failure) "离开会丢失未保存的更改。" else "清除全部图元，可撤销。") },
                 confirmButton = {
                     TextButton({
                         close()
@@ -460,7 +459,7 @@ private fun AtlasGridSheet(map: AtlasMap, close: () -> Unit, apply: (AtlasGrid) 
             )
             AtlasSwitch("吸附到格心", grid.snap) { grid = grid.copy(snap = it) }
             AtlasSwitch("导出 PNG 时保留格线", grid.export) { grid = grid.copy(export = it) }
-            Text("标记、文字和图形端点可吸附。手绘与填色不受格线限制。", style = MaterialTheme.typography.bodyMedium)
+            Text("仅吸附标记、文字和图形端点。", style = MaterialTheme.typography.bodyMedium)
         }
         InkButton({ apply(grid) }, Modifier.fillMaxWidth()) { Text("应用格网") }
     }
@@ -548,7 +547,6 @@ private fun AtlasStyle(original: AtlasMark, paperColor: Int, close: () -> Unit, 
                 AtlasMap("", background = paperColor, marks = listOf(mark.copy(points = path, angle = 0f)))
             }
             AtlasSample(sample, Modifier.fillMaxWidth().height(108.dp))
-            Text("轻点落一处，拖动连成片。用选择工具整笔移动或旋转。", style = MaterialTheme.typography.bodyMedium)
         }
         if (tool == AtlasTool.Stamp)
             AtlasSeal.entries.chunked(5).forEach { row ->
@@ -621,7 +619,7 @@ private fun AtlasStyle(original: AtlasMark, paperColor: Int, close: () -> Unit, 
                 Switch(mark.filled, { mark = mark.copy(filled = it) })
                 Text("  实心填充")
             }
-        if (tool == AtlasTool.Bucket) Text("轻点封闭区域填色。填色与橡皮按落笔顺序生效，不能单独移动。")
+        if (tool == AtlasTool.Bucket) Text("填色和擦除痕迹不能单独移动。")
         InkButton({ accept(mark) }, Modifier.fillMaxWidth()) { Text("应用") }
     }
 }

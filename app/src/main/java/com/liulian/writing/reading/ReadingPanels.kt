@@ -137,7 +137,7 @@ internal fun ReadingSourcePicker(reader: StudyReader, book: ReadingVolume, enabl
         finding = true
         chosen = null
         results = emptyList()
-        feedback = "正在查找同名、同作者的版本…"
+        feedback = "正在查找同名同作者版本…"
         // 这里只发送书名，不上传本地正文，也不改动「在线找书」原来的搜索结果。
         scope.launch {
             try {
@@ -149,9 +149,9 @@ internal fun ReadingSourcePicker(reader: StudyReader, book: ReadingVolume, enabl
                 }
                 feedback =
                     when {
-                        failed == sources.size -> "书源都未响应，请稍后重试。"
-                        results.isEmpty() && saved.isEmpty() -> "没找到书名和作者都一致的版本，请核对后重试。"
-                        failed > 0 -> "有 $failed 个书源未响应。"
+                        failed == sources.size -> "书源均未响应，请重试"
+                        results.isEmpty() && saved.isEmpty() -> "未找到同名同作者版本"
+                        failed > 0 -> "$failed 个书源未响应"
                         else -> ""
                     }
             } finally {
@@ -179,17 +179,17 @@ internal fun ReadingSourcePicker(reader: StudyReader, book: ReadingVolume, enabl
                             },
                             Modifier.fillMaxWidth(),
                             enabled = !finding,
-                            label = { Text("请填写原书作者以核对版本") },
+                            label = { Text("原书作者") },
                             singleLine = true,
                         )
                     } else Text("作者：${book.author}")
                 }
                 if (sources.isNotEmpty())
                     item {
-                        Text("只向 ${sources.size} 个启用的书源发送书名，原书和进度保留。")
+                        Text("仅向 ${sources.size} 个书源发送书名，保留原书和进度。")
                         LineButton(::search, Modifier.fillMaxWidth(), enabled = canSearch) { Text("查找其他书源") }
                     }
-                else if (choices.isEmpty()) item { Text("没有其他可读书源，请先在书源管理中添加或启用。") }
+                else if (choices.isEmpty()) item { Text("请在书源管理中添加或启用其他书源") }
                 if (feedback.isNotBlank())
                     item {
                         Text(feedback, Modifier.semantics { liveRegion = LiveRegionMode.Polite })

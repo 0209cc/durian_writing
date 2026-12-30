@@ -111,6 +111,17 @@ class AppUpdateTest {
 class AppUpdateScreenTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun installedReleaseNotesAreAvailableOffline(): Unit = with(compose) {
+        home()
+        runOnIdle { activity.setContent { PaperInk(InkTheme.Ink) { About() } } }
+        onNodeWithText("更新与修复").performClick()
+        onNodeWithText("榴莲写作 ${BuildConfig.VERSION_NAME}").assertIsDisplayed()
+        onNodeWithText("更新内容").assertIsDisplayed()
+        onNodeWithText("修复内容").assertExists()
+        onNodeWithText("关闭").performClick()
+        onNodeWithText("修复内容").assertDoesNotExist()
+    }
+
     @Test fun newerReleaseRequiresConfirmationAndOlderReleaseClearsTheDownload(): Unit = with(compose) {
         home()
         val next = BuildConfig.VERSION_CODE + 1

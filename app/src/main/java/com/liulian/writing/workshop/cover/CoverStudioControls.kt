@@ -191,7 +191,7 @@ internal fun ArtworkTools(
         design.prompt,
         { if (ready) change(design.copy(prompt = it.coverLimit(200))) },
         Modifier.fillMaxWidth(),
-        placeholder = { Text("例如：薄雾漫过江心，一叶孤舟迎着晨光驶向远山。") },
+        placeholder = { Text("晨雾中的一叶孤舟") },
         minLines = 3,
         maxLines = 5,
     )
@@ -206,7 +206,7 @@ internal fun ArtworkTools(
         Text("生成底图")
     }
     Text(
-        "生成会调用所设图片模型，润色使用写作模型并附带书名。服务商可能收费。",
+        "生图发送画面描述，润色另发书名给写作模型，均可能收费。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -259,14 +259,7 @@ internal fun LetteringTools(
         Text("显示$name", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         Switch(item.visible, { update(item.copy(visible = it)) }, Modifier.semantics { contentDescription = "显示$name" })
     }
-    if (!item.visible) {
-        Text(
-            "打开后可编辑并拖动${name}。关闭的文字层不会出现在成图中。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        return
-    }
+    if (!item.visible) return
     PaperField(
         item.text,
         { update(item.copy(text = it.coverLimit(if (byline) 30 else 120))) },
@@ -276,7 +269,7 @@ internal fun LetteringTools(
         maxLines = if (byline) 1 else 4,
     )
     Text(
-        "拖动文字移动位置，拖动右下角调整大小。文字过长时会自动缩小。",
+        "拖动右下角调整大小。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

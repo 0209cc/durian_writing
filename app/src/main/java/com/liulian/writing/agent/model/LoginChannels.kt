@@ -128,7 +128,7 @@ internal fun LoginChannels(vm: Notebook, choose: (Provider) -> Unit) {
                         Text("  刷新资料和余额")
                     }
                 }
-                if (kind == LoginKind.Go) Secondary("Go 面向编程智能体，非编程请求可能受套餐限制。")
+                if (kind == LoginKind.Go) Secondary("套餐可能限制非编程请求")
                 InkButton({ selected = null; choose(p) }, Modifier.fillMaxWidth()) { Text("选择模型 · ${p.models.size} 个") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -142,7 +142,7 @@ internal fun LoginChannels(vm: Notebook, choose: (Provider) -> Unit) {
     controller.pending?.let { kind ->
         InkAlert(controller::cancel, title = { Text("登录 ${kind.title}") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(if (controller.browserReady) "请在浏览器中确认授权，完成后返回榴莲写作。" else "正在获取授权网页…")
+                Text(if (controller.browserReady) "请在浏览器中确认授权" else "正在获取授权网页…")
                 if (controller.code.isNotEmpty()) Text("核对设备码：${controller.code}", style = MaterialTheme.typography.titleMedium)
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }

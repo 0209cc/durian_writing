@@ -108,8 +108,15 @@ internal fun BackupSheet(vm: Notebook, close: () -> Unit) {
     PaperSheet("书库备份与恢复", { if (operation.isEmpty()) close() }) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(vm.library.inventory(), style = MaterialTheme.typography.titleMedium)
-            Secondary("含全部书稿、设定与资料、旧稿与批注、回收站、对话、个人资料和书库偏好。")
-            Secondary("不含账号密钥、附件原件、地图、参考书库和工作区配置。文件未加密，单份上限 32 MB，请妥善保管。")
+            var details by remember { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("未加密，最大 32 MB", Modifier.weight(1f))
+                TextButton({ details = !details }) { Text(if (details) "收起" else "备份范围") }
+            }
+            if (details) {
+                Secondary("含书稿、设定、资料、旧稿、批注、回收站、对话、个人资料和书库偏好。")
+                Secondary("不含账号密钥、附件原件、地图、参考书库和工作区配置。")
+            }
         }
         Row(Modifier.fillMaxWidth().selectableGroup()) {
             listOf("本地文件", "WebDAV").forEachIndexed { index, label ->
@@ -132,8 +139,8 @@ internal fun BackupSheet(vm: Notebook, close: () -> Unit) {
                 placeholder = { Text("https://example.com/dav/") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 isError = address.isNotEmpty() && destination == null)
-            Secondary(if (destination == null) "请使用 HTTPS，不在网址中填写账号、密码或查询参数。"
-                else "目标文件：${destination.pathSegments.last()}。请确保目录已存在。", Modifier.fillMaxWidth())
+            Secondary(if (destination == null) "仅限 HTTPS，网址不能含账号、密码或查询参数。"
+                else "目标文件：${destination.pathSegments.last()}（目录须已存在）", Modifier.fillMaxWidth())
             PaperField(user, { if (it != user) password = ""; user = it.take(256); clearStatus() },
                 Modifier.fillMaxWidth(), label = { Text("账号") }, singleLine = true, isError = ':' in user)
             PaperField(password, { password = it.take(4096); clearStatus() }, Modifier.fillMaxWidth(),
@@ -173,7 +180,7 @@ internal fun BackupSheet(vm: Notebook, close: () -> Unit) {
     if (upload && destination != null) InkAlert(
         onDismissRequest = { upload = false },
         title = { Text("上传书库备份？") },
-        text = { Text("将上传未加密的完整书库备份至：\n$destination\n\n若有同名文件，会覆盖之前的备份。请核对服务器地址。") },
+        text = { Text("备份未加密，会覆盖同名文件。请核对地址：\n$destination") },
         dismissButton = { TextButton({ upload = false }) { Text("取消") } },
         confirmButton = {
             InkButton({
@@ -198,9 +205,9 @@ internal fun BackupSheet(vm: Notebook, close: () -> Unit) {
                     Text("备份时间　${stamp.format(Instant.ofEpochMilli(backup.created))}")
                     Text("备份　${backup.library.inventory()}")
                     Text("本机　${before.inventory()}")
-                    Text("恢复会替换整个书库及回收站，不会合并。旧附件原件可能被清理，旧地图和工作区权限不会自动关联。请先另存重要资料。",
+                    Text("书库和回收站将被覆盖，旧附件原件可能被删除。旧地图和工作区权限不会自动关联。",
                         color = MaterialTheme.colorScheme.error)
-                    Secondary("校验通过不代表来源可信。请只恢复自己的备份。")
+                    Secondary("请先另存重要资料，只恢复自己的备份。")
                 }
             },
             dismissButton = { TextButton({ preview = null }) { Text("取消") } },
@@ -272,10 +279,10 @@ private fun DailyBackupSettings(clearStatus: () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         InkSettingSwitch(enabled, { if (it) choose() else change(null) }) {
             Text("每日自动备份", style = MaterialTheme.typography.titleMedium)
-            Secondary(if (enabled) "备份到：${state["label"]}" else "选择本机文件夹，每天备份已保存的书稿和资料。")
+            if (enabled) Secondary("备份到：${state["label"]}")
         }
         if (enabled) {
-            Secondary("每天新存一份，不自动清理。系统省电时可能延后，关闭后保留已有备份。")
+            Secondary("省电时可能延后。备份不自动删除，关闭后仍保留。")
             Secondary(state["last"]?.let { "最近成功：$it" } ?: "尚未完成首次备份。")
         }
         val error = problem.ifEmpty { state["error"] as? String ?: "" }

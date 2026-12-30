@@ -301,7 +301,7 @@ class Build26ScreenTest {
             }
             onNodeWithText("番茄榜单").performClick()
             onNodeWithContentDescription("更多作品操作").performScrollTo().performClick()
-            onNodeWithText("番茄下载").performClick()
+            onNodeWithText("番茄目录与下载").performClick()
             waitUntil(15000) {
                 org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
                 session.task == null

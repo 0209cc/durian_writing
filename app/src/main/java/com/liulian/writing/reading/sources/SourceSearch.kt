@@ -50,7 +50,7 @@ internal fun LazyListScope.onlineBooks(session: StudySession, enabled: Boolean) 
     item {
         val focus = LocalFocusManager.current
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            session.rankedSearch?.let { Secondary("仅显示《${it.title}》中作者为「${it.author}」的版本。") }
+            session.rankedSearch?.let { Secondary("仅匹配《${it.title}》 · ${it.author}") }
             InkSearch(session.query, {
                 lookup.clear()
                 session.rankedSearch = null
@@ -61,7 +61,7 @@ internal fun LazyListScope.onlineBooks(session: StudySession, enabled: Boolean) 
                 session.search()
             })
             if (lookup.progress.isEmpty() && lookup.message.isBlank()) {
-                Secondary(if (active.size == 1) "搜索范围：${active.single().label}" else "关键词将发送到 ${active.size} 个已启用的书源。")
+                Secondary(if (active.size == 1) "搜索范围：${active.single().label}" else "搜索词将发给 ${active.size} 个书源")
             } else {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${rows.size} 本", style = MaterialTheme.typography.titleMedium,
@@ -126,7 +126,6 @@ internal fun SearchBookDetail(session: StudySession, work: SearchWork, enabled: 
         }
         item {
             if (hit.source.searchOnly) {
-                Secondary("这个书源只提供搜索链接。可在下方选择其他版本。")
                 LineButton({ context.copyPlainText(hit.url, "已复制链接") }, Modifier.fillMaxWidth()) { Text("复制链接") }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -164,7 +163,7 @@ internal fun SearchBookDetail(session: StudySession, work: SearchWork, enabled: 
         if (hit.intro.isNotBlank()) item { BookIntroduction(hit.intro) }
         item {
             StudyCaption("选择书源（${work.sourceCount}）")
-            if (lookup.running) Secondary("仍在搜索，已查 ${lookup.progress}")
+            if (lookup.running) Secondary("搜索中 · 已查 ${lookup.progress}")
         }
         items(work.editions, key = { it.hit.url }) { edition ->
             val version = edition.hit

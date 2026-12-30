@@ -159,7 +159,7 @@ private fun AtlasLibrary(vm: Notebook, owner: String, back: () -> Unit, navigate
                 InkAlert(
                     onDismissRequest = ::dismiss,
                     title = { Text("删除《${selected.name}》？") },
-                    text = { Text(failure.ifEmpty { "此图的所有笔迹、标记和题记将永久删除。" }) },
+                    text = { Text(failure.ifEmpty { "删除后无法恢复。" }) },
                     confirmButton = {
                         TextButton({ change(selected.id, null) }, enabled = !busy) { Text("永久删除", color = c.error) }
                     },
@@ -232,7 +232,7 @@ private fun AtlasLibrary(vm: Notebook, owner: String, back: () -> Unit, navigate
                     if ((shelf?.unreadable ?: 0) > 0)
                         item {
                             Text(
-                                "有 ${shelf?.unreadable} 幅图无法读取，已保留原文件。",
+                                "${shelf?.unreadable} 幅图读取失败，原文件已保留。",
                                 color = c.error,
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -245,12 +245,6 @@ private fun AtlasLibrary(vm: Notebook, owner: String, back: () -> Unit, navigate
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Icon(InkIcon.Map, null, Modifier.size(42.dp), c.tertiary)
-                                Text("为故事画一张舆图", style = MaterialTheme.typography.titleLarge)
-                                Text(
-                                    "先生成山河或疆域，再按故事改画。",
-                                    color = c.onSurfaceVariant,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
                                 InkButton({
                                     target = null
                                     panel = "new"
@@ -362,8 +356,7 @@ internal fun AtlasDetails(
                     if (draft == null) InkProgress(Modifier.fillMaxWidth())
                     else AtlasSample(draft, Modifier.fillMaxSize().semantics { contentDescription = "${template.label}地图预览，${paper.label}" })
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("可点选区域改色，拖动地名。", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton({ seed++ }, enabled = !busy && draft != null) { Text("换一张") }
                 }
             }
@@ -379,7 +372,7 @@ internal fun AtlasDetails(
             Modifier.fillMaxWidth(),
             enabled = !busy,
             label = { Text("图名") },
-            placeholder = { Text(if (generated) draft?.name ?: "生成中…" else "如：云州水陆图") },
+            placeholder = if (generated) { { Text(draft?.name ?: "生成中…") } } else null,
             singleLine = true,
         )
         PaperField(
@@ -391,7 +384,7 @@ internal fun AtlasDetails(
             maxLines = 4,
         )
         if (map == null) {
-            Text("${paper.width} × ${paper.height} 像素 · 编辑时自动保存到本书图册", style = MaterialTheme.typography.bodySmall)
+            Text("${paper.width} × ${paper.height} 像素", style = MaterialTheme.typography.bodySmall)
         }
         if (failure.isNotEmpty()) Text(failure, color = MaterialTheme.colorScheme.error)
         InkButton(

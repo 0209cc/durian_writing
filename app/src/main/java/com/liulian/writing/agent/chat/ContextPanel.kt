@@ -140,7 +140,7 @@ internal fun ContextPanel(vm: Notebook) {
                         if (stats.images > 0) "  ·  视觉 ${stats.images.shortTokens()}" else ""
                 )
                 if (stats.total > inputBudget(limit))
-                    Text("已接近窗口，发送时会自动精简。", color = ink, style = MaterialTheme.typography.bodySmall)
+                    Text("接近上限，发送时将自动精简", color = ink, style = MaterialTheme.typography.bodySmall)
                 if (!chat.isStudioChat) {
                     HorizontalDivider()
                     Row(

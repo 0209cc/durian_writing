@@ -269,7 +269,7 @@ internal fun CoverRemix(
                         crop = true,
                     )
             }
-            Text("请核对书名、署名、字形和裁切。采用后存入历史，文字已合并到图片中，不会直接替换书架封面。", style = MaterialTheme.typography.bodySmall)
+            if (!showOriginal) Text("采用后文字不可单独编辑", style = MaterialTheme.typography.bodySmall)
             Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 LineButton(::back, Modifier.weight(1f), ready) { Text("返回修改") }
                 InkButton(
@@ -309,7 +309,7 @@ internal fun CoverRemix(
                         else Text("新底图不可用，请重新选择")
                     }
                     Text(
-                        "直接沿用工坊文字层的字形、位置和效果，不上传图片。若原图中已印有文字，请改用「参考封面」。",
+                        "本地排版不上传图片。底图已有文字时用「参考封面」。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -323,7 +323,7 @@ internal fun CoverRemix(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("沿用原字设", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "选择有权使用的封面。模型会尽量保留原字形、描边、阴影和排版，效果可能有差异。",
+                                "请选自有或获授权的封面，字形可能变化。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -334,7 +334,7 @@ internal fun CoverRemix(
                             }
                         }
                     }
-                Text("只填需要改的内容，留空保留原样。", style = MaterialTheme.typography.bodyMedium)
+                Text("留空不改", style = MaterialTheme.typography.bodyMedium)
                 PaperField(
                     title,
                     { title = it.coverLimit(120) },
@@ -355,7 +355,6 @@ internal fun CoverRemix(
                         { scene = it.coverLimit(300) },
                         Modifier.fillMaxWidth(),
                         label = { Text("底图修改要求") },
-                        placeholder = { Text("例如：把山谷换成月下江面，保留远处灯火。") },
                         minLines = 2,
                         maxLines = 4,
                     )
@@ -375,7 +374,7 @@ internal fun CoverRemix(
                 }
                 if (!local)
                     Text(
-                        "需要支持 Images Edits 的模型。${if (art > 0) "替换底图需支持多图输入。" else ""}选图仅在本机预览，确认上传后才会请求模型。",
+                        "模型需支持 Images Edits${if (art > 0) " 和多图输入" else ""}，确认后才上传。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -415,7 +414,7 @@ internal fun CoverRemix(
             onDismissRequest = { confirm = false },
             title = { Text("上传并改图？") },
             text = {
-                Text("将参考封面${if (art > 0) "、新底图" else ""}及填写的修改内容发送给 ${api.url(true).host} 的 ${api.model}。服务商可能收费。")
+                Text("参考封面${if (art > 0) "、新底图" else ""}和修改要求将发给 ${api.url(true).host}（${api.model}），可能收费。")
             },
             dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
             confirmButton = {

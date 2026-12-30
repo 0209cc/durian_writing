@@ -237,7 +237,7 @@ internal fun ImportPreview(vm: Notebook, incoming: Book, backup: Boolean) {
             ) {
                 Text("参考小说 · 只加入知识库")
             }
-            Text("参考小说会按章加入《${vm.book.title}》，不写入正文。提问时匹配的片段会发送给所选模型。", style = MaterialTheme.typography.bodySmall)
+            Text("《${vm.book.title}》提问时会向模型发送匹配片段。", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

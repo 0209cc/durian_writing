@@ -3,26 +3,16 @@ package com.liulian.writing
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import okhttp3.HttpUrl
 import org.json.JSONException
 import org.json.JSONObject
 
 // 同一条时间线供界面、复制、分享使用。仅写入已经过筛选的单行消息。
-internal class EngineConsole(private val clock: () -> Long = android.os.SystemClock::elapsedRealtime) {
+internal class EngineConsole {
     var rows by mutableStateOf(emptyList<String>())
         private set
-    @Synchronized fun appendApp(event: String) = append("[mono=${clock()}ms] [dsh-app] $event")
     @Synchronized fun append(line: String) {
         rows = (rows + line).takeLast(300)
     }
-}
-
-internal fun modelListingLine(url: HttpUrl, count: Int?): String {
-    val source = when (url.toString()) {
-        "https://api.deepseek.com/models", "https://api.deepseek.com/v1/models" -> url.toString()
-        else -> "[custom endpoint]"
-    }
-    return "model listing from $source " + if (count == null) "failed" else "loaded $count model(s)"
 }
 
 // 事件名来自内置循环。工具名可能由模型任意指定，不能仅凭字符集判断是否可分享。
@@ -55,7 +45,11 @@ internal fun sessionLine(raw: String): String {
     return "#$seq $kind ${safe.orEmpty()}".trimEnd()
 }
 
-internal fun quickJsEventLine(raw: String) = "QuickJS · event ${sessionLine(raw)}".trimEnd()
+private val publicInstallLine = Regex("""(?:v?\d+\.\d+\.\d+[-.a-zA-Z0-9]*|added \d+ packages? in [0-9.ms]+|npm (?:http|error code) [^\r\n]{1,320})""")
+internal fun installOutput(raw: String): String {
+    val safe = raw.trim().replace(Regex("""https?://(?!(?:registry\.npmjs\.org|(?:registry|cdn)\.npmmirror\.com)/)\S+"""), "[代理]").substringBefore('?')
+    return if (publicInstallLine.matches(safe)) safe else nodeStderrLine(raw)
+}
 
 // stdout 是 JSON 行协议，不能直接输出 value（包括 trace、文件名、请求和回答）。
 internal fun nodeStdoutLine(row: JSONObject): String {
@@ -77,6 +71,7 @@ private val diagnostic =
     Regex(
         """\b(?:DSH turn failed|Error|ReferenceError|TypeError|SyntaxError|RangeError|Assertion|FATAL ERROR|""" +
             """ERR_MODULE_NOT_FOUND|ERR_DLOPEN_FAILED|ERR_INVALID_ARG_TYPE|MODULE_NOT_FOUND|""" +
+            """getaddrinfo|EBUSY|EAI_AGAIN|ENOTFOUND|ECONNRESET|ETIMEDOUT|ECONNREFUSED|""" +
             """EACCES|EPERM|ENOMEM|ENOSPC|ENOENT|EPIPE|SIGSEGV|SIGABRT|SIGILL|SIGBUS|SIGKILL|""" +
             """libnovel_(?:loader|node|c|m|dl|pthread|rt|resolv|gcc|stdcpp)\.so)\b"""
     )

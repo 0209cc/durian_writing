@@ -156,7 +156,7 @@ internal fun MemoPage(
                         decorationBox = { input ->
                             Box(Modifier.fillMaxSize(), propagateMinConstraints = true) {
                                 if (field.text.isEmpty())
-                                    Text("记下想法，或用下方工具列出待办…", style = type.bodyLarge, color = c.onSurfaceVariant)
+                                    Text("想法或待办…", style = type.bodyLarge, color = c.onSurfaceVariant)
                                 input()
                             }
                         },
@@ -183,7 +183,7 @@ internal fun MemoPage(
     if (deleting && remove != null)
         Confirm(
             "删除便签？",
-            if (chapter == null) "删除后无法恢复。" else "本章悬浮便签也会清空，正文不会改变。",
+            if (chapter == null) "删除后无法恢复。" else "本章悬浮便签也会清空。",
             { deleting = false },
         ) {
             deleting = false

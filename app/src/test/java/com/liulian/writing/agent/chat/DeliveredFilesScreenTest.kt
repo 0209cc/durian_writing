@@ -37,7 +37,7 @@ class DeliveredFilesScreenTest {
         onNodeWithContentDescription("关闭面板").performClick()
         onNodeWithContentDescription("更多操作 ${cast.name}")
             .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
-        for (action in listOf("打开", "用其他应用打开", "分享", "另存为", "复制内容 URI")) {
+        for (action in listOf("打开", "用其他应用打开", "分享", "另存为", "复制临时内容 URI")) {
             onNodeWithText(action).assertHasClickAction()
         }
         onNodeWithText("已下载", substring = true).assertDoesNotExist()

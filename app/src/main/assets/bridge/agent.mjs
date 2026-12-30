@@ -1,8 +1,9 @@
 // Writing is a Cordis application, not a second implementation of the agent loop.
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
+import { getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot'
 import { LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { extractTextContent } from './node_modules/@deepseek-ai/dsh-llm/lib/types/message.js'
+import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 import { bookTools } from './book.mjs'
 import { openAI } from './openai.mjs'
 
@@ -18,8 +19,8 @@ async function run(ctx, lines) {
     if (line.done) throw Error('Android disconnected')
     return line.value
   }
-  console.log('dsh: writing ready · agent-loop + session-store + tool-registry-native')
-  emit('ready', '0.3.0-rc.3')
+  emit('ready', getDshRuntimeVersion())
+  if (process.env.WRITING_PROBE === '1') return
   const input = JSON.parse(await next())
   if (!input.model?.trim() || !input.prompt?.trim() || !Array.isArray(input.history) ||
       !input.history.every(m => ['user', 'assistant'].includes(m.role) && typeof m.content === 'string'))
@@ -41,9 +42,11 @@ async function run(ctx, lines) {
   }
   ctx.llm.registerAdapter(['android'], new AndroidAdapter())
   const tools = bookTools(input)
+  const localNames = new Set()
   let budget = 16
   for (const entry of tools.getAll()) {
     const { name, description, parameters } = entry
+    if (!name.startsWith('mcp_')) localNames.add(name)
     ctx.tools.register({ name, description, parameters,
       output: { schema: { type: 'object' }, render: (_, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       async execute(args) {
@@ -65,9 +68,9 @@ async function run(ctx, lines) {
     const { seq, type, time, data } = event
     if (type === 'assistant/message') answer = extractTextContent(data.message.content)
     if (type === 'turn/end') reason = data.reason
-    const detail = type === 'turn/end' ? reason?.kind : type === 'tool/call' ? data.name : ''
+    // Only share known local names. Failed calls may carry arbitrary model text.
+    const detail = type === 'turn/end' ? reason?.kind : type === 'tool/call' && localNames.has(data.name) ? data.name : ''
     emit('event', JSON.stringify({ seq, type, time, detail }))
-    console.log(`dsh: #${seq} ${type}${type === 'turn/end' ? ' ' + reason?.kind : ''}`)
   })
   try {
     agent.followup(createUserMessage({ content: [{ type: 'text', text: input.prompt }], source: { kind: 'user' } }))
@@ -84,9 +87,8 @@ export function apply(ctx) {
     const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
     let code = 0
     try { await run(ctx, lines) }
-    catch (error) {
+    catch {
       code = 1
-      console.error('DSH turn failed:', error?.name ?? 'Error')
       emit('failed', 'DSH')
     } finally {
       lines.close()

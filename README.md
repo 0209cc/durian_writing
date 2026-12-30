@@ -14,6 +14,12 @@
 
 > 从调试版迁移？正式版签名不同，不能直接覆盖。请先[备份并检查书库](GUIDE.md#备份与迁移)，再卸载旧版。
 
+## [1.0.1 · 构建 61](https://github.com/0209cc/durian_writing/releases/tag/v1.0.1-build.61)
+
+**更新**：智能体可调整目录、书名、简介和封面。新建大纲卡、情节卡和角色卡改用小幅水墨按钮。本机引擎使用国内 npm 镜像，可在日志下查看运行环境。
+
+**修复**：解决部分设备安装时的 `getaddrinfo EBUSY`。从书架重新打开作品默认进入章节，返回子页面的上一级时保留当前标签。恢复码字设置、模型和技能说明。更多变化见「我的 → 关于与更新 → 更新与修复」。
+
 ## 功能一览
 
 ### 从灵感到正文
@@ -57,9 +63,11 @@ python runtime/native.py --node-only
 
 Windows 下使用 `gradlew.bat`。完整源码包已包含运行文件，可跳过还原步骤。
 
-内置引擎采用 [DSH Go](https://github.com/ccch1mneyyy/dsh-Go) 的分层安装思路。构建机按锁文件预装官方 DSH，生成公共包、架构包和校验清单。手机使用随应用分发的 Linux Node 24，只解包公共层和对应架构层，校验并自检后启用，不在手机上运行 npm。
+本机引擎仅支持 Android 10+ 的 ARM64 和 x86_64 设备。应用通过 [tawcroot](runtime/tawcroot/README.md) 启动最小 Debian 11 环境，在设备上用 Node 24.22.3 和 npm 11.17.0 执行 `npm install -g @deepseek-ai/dsh`，从 [npmmirror 国内镜像](https://registry.npmmirror.com/) 下载[官方 CLI](https://github.com/deepseek-ai/deepseek-harness)。仅在安装时将 Android 解析的镜像站和 CDN 地址提供给 npm，保留 TLS 证书校验。沿用手机网络、VPN 和系统 HTTP 代理，不使用电脑上的固定地址。禁用安装脚本、审计和捐赠提示。版本由 npm 解析，升级后若与写作桥不兼容，启动校验会失败。
 
-仓库已包含分层包，只有重制引擎才需运行 `python harness/build.py`。从构建 55 或更早的源码升级时，请重新还原 Node。还原 Node 和重制引擎时优先使用 [npmmirror](https://npmmirror.com/)，Node 另有[清华镜像](https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/)备用。镜像失败后会回退到上游，所有来源均校验固定摘要。
+校验全局命令、版本与 `writing` 配置启动结果后才启用。按需启动 CLI，不开放本地网络端口。tawcroot 不是安全沙箱，不向模型开放 shell。安装大小为 DSH 包目录及依赖的普通文件字节总和，不含 Linux、Node、npm、下载缓存或文件系统开销。日志保留最近 300 行经脱敏的进程输出、退出状态和真实会话事件。QuickJS 仅用于 JVM 回归测试，不进 APK。
+
+重制 Linux 层用 `python harness/linux.py --work <缓存目录>`；更新写作桥用 `python runtime/prepare.py`。用 `python runtime/tawcroot/build.py --verify` 核对双架构启动文件。设备测试请加 `-PisolatedEngineTest`，使用独立测试包，不覆盖正式书库。
 
 ## 许可
 

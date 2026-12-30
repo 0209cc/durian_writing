@@ -73,7 +73,7 @@ class Build22ScreenTest {
             onNodeWithText("智能体").performClick()
             onNodeWithContentDescription("发送").performClick()
             waitUntil(10000) { onAllNodesWithText("确认分批阅读").fetchSemanticsNodes().isNotEmpty() }
-            onNodeWithText("首轮阅读", substring = true).assertIsDisplayed()
+            onNode(hasText("首轮 ", substring = true) and hasText("批，另需汇总和回答，可能多次计费", substring = true)).assertIsDisplayed()
             onNodeWithText("取消").performClick()
             runOnIdle { check(!vm.busy && vm.book.chat.messages.isEmpty() && vm.book.chat.draft == "核对全文") }
         }
@@ -123,8 +123,10 @@ class Build22ScreenTest {
             check(left.top == right.top && left.bottom == right.bottom && left.height >= 96f)
             captureScreen("editor-actions", true)
             onNodeWithText("码字设置").performClick()
-            onNodeWithText("智能输入").assertExists()
-            onNodeWithText("页面背景").assertExists()
+            onNodeWithText("排版设置").assert(hasText("段首缩进、空行、间距与编辑区域"))
+            onNodeWithText("字体与氛围").assert(hasText("字体、动态效果与环境音"))
+            onNodeWithText("页面背景").assert(hasText("纸张与自定义图片"))
+            onNodeWithText("智能输入").assert(hasText("双换行与标点补全"))
             onNodeWithContentDescription("增大字号").performClick()
             captureScreen("writing-settings", true)
             onNodeWithText("字体与氛围").performScrollTo().performClick()

@@ -123,7 +123,7 @@ internal fun Workshop(vm: Notebook, open: (Page) -> Unit) {
                 singleLine = true,
                 isError = !valid,
                 label = { Text("姓氏") },
-                placeholder = { Text("留空随机，支持复姓") },
+                placeholder = { Text("留空随机") },
             )
             if (!valid) Text(if (preset == NameStyle.Compound) "复姓需两字，姓名至少三字。" else "姓氏限 1–2 字，须短于姓名。", color = c.error, style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = PaperSpace.actions) {

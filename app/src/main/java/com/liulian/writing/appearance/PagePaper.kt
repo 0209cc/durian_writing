@@ -270,7 +270,7 @@ internal fun BackgroundPicker(close: () -> Unit) {
                 )
             }
             Text(
-                "仅用于编辑器和书籍预览，随明暗模式调整。图片仅保存在本机，不改动原图。",
+                "仅用于编辑器和书籍预览。图片仅保存在本机。",
                 style = MaterialTheme.typography.bodySmall,
                 color = c.onSurfaceVariant,
             )

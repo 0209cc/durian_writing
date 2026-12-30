@@ -36,7 +36,6 @@ internal fun PublishingMenu(value: String, onSelect: (String) -> Unit) {
                 Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = { Text("平台名称") },
-                placeholder = { Text("例如：文学杂志") },
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = PaperSpace.actions) {
                 TextButton({ customName = null }) { Text("取消") }
@@ -61,7 +60,6 @@ internal fun PublishingMenu(value: String, onSelect: (String) -> Unit) {
                 .testTag("publishing-platform")
                 .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
             label = { Text("发布平台") },
-            placeholder = { Text("选择平台或自定义") },
             singleLine = true,
             readOnly = true,
             leadingIcon =

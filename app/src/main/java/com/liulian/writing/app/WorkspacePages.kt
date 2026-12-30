@@ -89,8 +89,8 @@ fun Books(vm: Notebook, open: (Page) -> Unit, pick: () -> Unit, export: () -> Un
                 Text(
                     when {
                         query.isNotBlank() -> "没有找到作品"
-                        folder.isEmpty() -> "书架为空，可新建作品或从回收站恢复"
-                        else -> "文件夹是空的，点 + 新建作品"
+                        folder.isEmpty() -> "书架暂无作品"
+                        else -> "文件夹为空"
                     },
                     Modifier.align(Alignment.CenterHorizontally).padding(32.dp),
                 )
@@ -176,7 +176,7 @@ fun Books(vm: Notebook, open: (Page) -> Unit, pick: () -> Unit, export: () -> Un
             }
         }
     if (removeFolder)
-        Confirm("删除文件夹「$folder」？", "文件夹中的作品将移回书架，不会删除书稿。", { removeFolder = false }) {
+        Confirm("删除文件夹「$folder」？", "作品将移回书架。", { removeFolder = false }) {
             vm.save(vm.library.removeFolder(folder), true)
             folder = ""
             removeFolder = false
@@ -292,27 +292,27 @@ fun Settings(vm: Notebook, back: () -> Unit, open: (Page) -> Unit) {
                 group("智能体") {
                     ActionLine(InkIcon.FolderOpen, "工作区设置", "${options.access.label} · ${book.title.take(25)}") { panel = "desk" }
                     ActionLine(InkIcon.Globe, "联网搜索", if (ws.search) "已开启 · 搜索前确认" else "未开启") { panel = "search" }
-                    ActionLine(InkIcon.LayoutGrid, "内置插件", "用词复现、人物出场索引") { panel = "plugins" }
-                    ActionLine(InkIcon.Sparkles, "Skill 与 MCP", "写作技能和外部工具") { open(Page.Extensions) }
+                    ActionLine(InkIcon.LayoutGrid, "内置插件") { panel = "plugins" }
+                    ActionLine(InkIcon.Sparkles, "Skill 与 MCP") { open(Page.Extensions) }
                 }
                 group("数据与存储") {
-                    ActionLine(InkIcon.Archive, "数据备份", "本地文件 · WebDAV · 恢复书库") { panel = "backup" }
+                    ActionLine(InkIcon.Archive, "数据备份") { panel = "backup" }
                 }
                 group("外观与声音") {
                     ThemePicker(theme) { theme = it }
                     FormRule(Modifier.padding(horizontal = 16.dp))
                     ActionLine(InkIcon.TextAlignStart, "字体导入", LocalAtmosphere.current?.face?.label.orEmpty()) { panel = "font" }
                     AmbientSoundEntry()
-                    PreferenceToggle(InkIcon.Zap, "触控反馈", "点按和调节时轻振，遵循系统设置", ws.haptics, ws::feedback)
+                    PreferenceToggle(InkIcon.Zap, "触控反馈", "", ws.haptics, ws::feedback)
                 }
                 group("模型服务") {
-                    ActionLine(InkIcon.Workflow, "模型管理", if (vm.models.providers.isEmpty()) "配置写作模型" else "${vm.models.current.name} · ${vm.models.option.title}") { open(Page.Models) }
-                    ActionLine(InkIcon.Palette, "生图 API", "封面工坊的独立模型与密钥") { open(Page.Artwork) }
+                    ActionLine(InkIcon.Workflow, "模型管理", if (vm.models.providers.isEmpty()) "未配置" else "${vm.models.current.name} · ${vm.models.option.title}") { open(Page.Models) }
+                    ActionLine(InkIcon.Palette, "生图 API") { open(Page.Artwork) }
                     ActionLine(InkIcon.Zap, "本机引擎", vm.harness.status) { open(Page.Engine) }
                 }
                 PaperField(style, { style = it.take(2000) }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 6,
-                    label = { Text("常用写作要求") }, placeholder = { Text("例如：第三人称限知视角，少用形容词。") })
-                Secondary("主题和常用写作要求点击右上角保存。其余选项在各自面板中生效。")
+                    label = { Text("常用写作要求") })
+                if (theme != vm.library.theme || style != vm.library.style) Secondary("更改未保存")
             }
         }
     }

@@ -253,16 +253,6 @@ internal fun ModelEditor(
                         }
                     }
                 }
-                Secondary(
-                    when (protocol) {
-                        Thinking.Auto -> "自动识别 DeepSeek V4，其他模型不传思考参数。"
-                        Thinking.None -> "不传思考参数，模型仍可能按服务商默认策略思考。"
-                        Thinking.Toggle -> "仅发送 enable_thinking 开关。"
-                        Thinking.DeepSeek -> "使用 thinking 和 reasoning_effort。"
-                        Thinking.Effort -> "仅勾选服务商支持的 reasoning_effort 档位。"
-                    },
-                    Modifier.padding(horizontal = 14.dp),
-                )
             }
         }
         InkButton(

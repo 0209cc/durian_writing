@@ -155,8 +155,9 @@ internal class McpApproval(
     val server: String,
     val tool: String,
     val arguments: String,
-    val notice: String = "以下参数将发往该服务，结果将返回写作模型。请检查是否包含私密内容或修改操作。",
+    val notice: String = "参数发给外部服务，结果发给模型。请检查敏感信息和修改操作",
     val install: Boolean = false,
+    val cover: CoverPreview? = null,
 ) {
     val answer = CompletableDeferred<Boolean>()
 }

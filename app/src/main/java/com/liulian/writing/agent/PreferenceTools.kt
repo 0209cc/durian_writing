@@ -178,7 +178,7 @@ internal class PreferenceTools(
         if (changes.isEmpty()) return ok(fields.joinToString("；", "无需修改：") { "${it.title}已为${it.display(before)}" })
         val details = changes.joinToString("\n") { "${it.title}：${it.display(before)} → ${it.display(next)}" }
         if (access == DraftAccess.Ask) {
-            denied = !confirm(McpApproval("榴莲写作 · 本机工具", "修改应用设置", details, "应用于所有作品，不改写已有正文。环境音可能立即播放。"))
+            denied = !confirm(McpApproval("榴莲写作 · 本机工具", "修改应用设置", details, "影响所有作品，环境音可能立即播放"))
             currentCoroutineContext().ensureActive()
             if (denied) return refused
         }

@@ -27,12 +27,14 @@ class WholeBookPlanningScreenTest {
             onNodeWithText(tab).performScrollTo().performClick()
             onNodeWithContentDescription("选择写作章节").assertDoesNotExist()
             onNodeWithContentDescription("章节目录").assertDoesNotExist()
-            if (tab != "伏笔") onNodeWithText("全书共用").assertIsDisplayed()
+            if (tab != "伏笔") onAllNodesWithText("全书共用").onFirst().assertIsDisplayed()
+            if (tab == "大纲" || tab == "情节") onNodeWithText("全书$tab").assertIsDisplayed()
             if (tab == "情节") onNode(hasSetTextAction()).performTextInput("船底藏信")
             if (tab == "角色") {
                 onNodeWithText("记录变化").performClick()
+                onNode(hasAnyAncestor(isDialog()) and hasText("全书共用")).assertIsDisplayed()
                 onNode(hasSetTextAction() and hasText("人物姓名")).performTextInput("阿青")
-                onNode(hasSetTextAction() and hasText("身份、位置、近况与已知信息")).performTextInput("船夫")
+                onNode(hasSetTextAction() and hasText("人物状态")).performTextInput("船夫")
                 onNodeWithText("保存").performScrollTo().performClick()
             }
         }

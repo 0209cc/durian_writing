@@ -91,7 +91,7 @@ internal fun ArtSettings(vm: Notebook, back: () -> Unit) {
             ) {
                 Text("封面与角色头像", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "生图发送描述和构图；改图确认后上传所选图片。服务商可能收费。",
+                    "生图发送描述和构图，改图上传所选图片，均可能收费。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = c.onSurfaceVariant,
                 )
@@ -105,27 +105,26 @@ internal fun ArtSettings(vm: Notebook, back: () -> Unit) {
                     placeholder = { Text("https://api.openai.com/v1") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 )
-                Text("支持基础地址或完整接口。更换地址后请重填密钥。", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                Text("更换地址后需重填密钥。", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 PaperField(
                     form.model,
                     { change(form.copy(model = it.take(200))) },
                     Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text("生图模型 ID") },
-                    placeholder = { Text("例如 gpt-image-1") },
+                    placeholder = { Text("gpt-image-1") },
                 )
                 PaperField(
                     form.key,
                     { change(form.copy(key = it.take(4096))) },
                     Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text(if (keepKey) "API Key（已保存，留空保留）" else "生图 API Key") },
+                    label = { Text(if (keepKey) "API Key（留空保留）" else "生图 API Key") },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 )
                 FormRule()
                 Text("可选参数", style = MaterialTheme.typography.titleMedium)
-                Text("留空使用默认值。", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
                 PaperField(
                     form.size,
                     { change(form.copy(size = it.take(16))) },
@@ -140,7 +139,7 @@ internal fun ArtSettings(vm: Notebook, back: () -> Unit) {
                     Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text("画质 · quality") },
-                    placeholder = { Text("例如 high 或 standard") },
+                    placeholder = { Text("high 或 standard") },
                 )
                 FormRule()
                 Text("返回格式", style = MaterialTheme.typography.titleMedium)
@@ -157,7 +156,7 @@ internal fun ArtSettings(vm: Notebook, back: () -> Unit) {
         }
     }
     if (remove)
-        Confirm("移除生图配置？", "删除本机保存的生图密钥和参数。已保存的封面、历史和文本模型不受影响。", { remove = false }) {
+        Confirm("移除生图配置？", "将删除本机的生图密钥和参数。", { remove = false }) {
             remove = false
             persist(true)
         }

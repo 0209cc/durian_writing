@@ -142,8 +142,7 @@ internal fun AgentList(
                 Text("${agents.size} 个子代理", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 IconButton(close) { Icon(InkIcon.X, "关闭子代理") }
             }
-            if (agents.isEmpty()) Secondary("本次对话还没有分工。可请智能体委派任务，或选择编辑一起审稿。")
-            else {
+            if (agents.isNotEmpty()) {
                 val running = agents.count { it.running }
                 val done = agents.count { it.state == "已完成" }
                 Secondary("$running 运行中　$done 已完成　${agents.size - running - done} 已中断")
@@ -176,7 +175,7 @@ internal fun AgentList(
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Text(
-                                    if (child.running) "正在处理任务" else "可继续 · ${child.lines.size} 条消息",
+                                    "${child.lines.size} 条消息",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = c.onSurfaceVariant,
                                 )
@@ -264,7 +263,7 @@ internal fun ChildChat(vm: Notebook, thread: AgentThread, back: () -> Unit) {
             }
         }
         TaskStrip(thread.tasks, thread.running)
-        if (needsModel) Text("请先在「我的 → 模型管理」配置写作模型。", style = MaterialTheme.typography.bodySmall, color = c.error)
+        if (needsModel) Text("请先配置模型", style = MaterialTheme.typography.bodySmall, color = c.error)
         PaperField(
             draft,
             { draft = it },

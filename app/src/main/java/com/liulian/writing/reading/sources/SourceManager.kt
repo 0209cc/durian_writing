@@ -275,7 +275,7 @@ internal fun SourceManager(s: StudySession) {
                             )
                             if (row.searchOnly)
                                 Text(
-                                    "仅搜索 · 可复制链接",
+                                    "仅搜索",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.tertiary,
                                 )

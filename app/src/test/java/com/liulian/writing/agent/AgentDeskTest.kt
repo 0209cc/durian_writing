@@ -5,9 +5,12 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class AgentDeskTest {
+    @get:Rule val folder = TemporaryFolder()
     private val model = Route(model = "test")
     private val source by lazy { File("src/main/assets/agent.js").readText() }
     private val book = Book(title = "雾江夜行", notes = "未授权的资料")
@@ -98,6 +101,64 @@ class AgentDeskTest {
                 end
             }
         assertEquals("已核对。", result)
+    }
+
+    @Test
+    fun renameSecondChapterFromFirstThroughToolLoopAndReopenLibrary() = runBlocking {
+        val prompt = "帮我第二章添加一个章节名"
+        val second = Chapter(title = "第二章", body = "后文原稿不可见", summary = "后文摘要不可见", memo = "私人批注")
+        val original = book.copy(chapters = book.chapters + second).withChat(Chat(draft = prompt))
+        val file = folder.newFile("library.json")
+        var library = Library(listOf(original.submitted(emptyList())))
+        file.writeText(library.encode())
+        var approvals = 0
+        val desk = AgentDesk(original, { library.book }, {}, {}, { next, receipt ->
+            val details = bookChanges(library.book, next, receipt)
+            assertTrue("- 第二章\n+ 第二章 夜渡" in details)
+            assertFalse(second.body in details)
+            library = library.recordEdit(next)
+            file.writeText(library.encode())
+        }) { error("不应委派") }
+        val input = JSONObject(original.agentInput(model, "", prompt))
+            .put("remote", JSONArray(agentDefinitionsFor(DraftAccess.Ask)))
+        assertEquals(1, input.getJSONArray("chapters").length())
+        var round = 0
+        runDsh(source, input.toString(), {}, mcp = { raw ->
+            val tool = JSONObject(raw)
+            desk.invoke(tool.getString("name"), tool.getJSONObject("args")) {
+                approvals++
+                assertTrue("目录第 2 位" in it.tool && "原章名：第二章" in it.arguments && "新章名：第二章 夜渡" in it.arguments)
+                assertEquals(second, library.book.chapters[1])
+                true
+            }
+        }) { raw ->
+            check(second.body !in raw && second.summary !in raw && second.memo !in raw) { "第 $round 轮出现未授权后文" }
+            when (round++) {
+                0 -> {
+                    val tools = JSONObject(raw).getJSONArray("tools")
+                    val names = List(tools.length()) { tools.getJSONObject(it).getJSONObject("function").getString("name") }
+                    check(names.containsAll(listOf("mcp_read_book", "mcp_write_catalog", "mcp_write_profile"))) { "实际工具列表缺项：$names" }
+                    check(prompt in raw && second.id !in raw) { "初始请求不应包含后文章节 ID" }
+                    call("mcp_read_book", """{"target":"目录"}""")
+                }
+                1 -> {
+                    check(second.id in raw) { "目录未返回第二章 ID" }
+                    call("mcp_write_catalog", """{"mode":"改名","chapter":2,"id":"${second.id}","title":"第二章夜渡"}""")
+                }
+                else -> {
+                    check("已写入" in raw && "第二章 夜渡" in raw) { "未收到改名回执" }
+                    end
+                }
+            }
+        }
+        assertEquals(1, approvals)
+        val saved = decodeLibrary(file.readText())
+        assertEquals(2, saved.book.chapters.size)
+        assertEquals(original.chapter, saved.book.chapter)
+        val changed = saved.book.chapters[1]
+        assertTrue(changed.modified > 0)
+        assertEquals(second.copy(title = "第二章 夜渡", modified = changed.modified), changed)
+        assertTrue(saved.daily.isEmpty())
     }
 
     @Test

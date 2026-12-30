@@ -22,7 +22,9 @@ class LoginScreenTest {
         onNodeWithText("我的").performClick()
         onNodeWithText("模型管理").performScrollTo().performClick()
         onNodeWithText("3 个渠道 · 0 个可用").assertIsDisplayed()
-        for (kind in LoginKind.entries) onNodeWithText(kind.title).assertHasClickAction().assertIsDisplayed()
+        for (kind in LoginKind.entries) {
+            onNodeWithText(kind.title).assert(hasText(kind.hint)).assertHasClickAction().assertIsDisplayed()
+        }
         onAllNodesWithText("登录").assertCountEquals(3)
         captureScreen("model-login")
         onNodeWithText("添加渠道").performScrollTo().performClick()

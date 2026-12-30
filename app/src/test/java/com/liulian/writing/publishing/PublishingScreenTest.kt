@@ -97,7 +97,7 @@ class PublishingScreenTest {
             onNodeWithText("取消").performScrollTo().performClick()
             onNodeWithText("渡口文学社").assertExists()
             onNodeWithText("生成文风").performScrollTo().performClick()
-            onNodeWithText("可能产生费用", substring = true).assertIsDisplayed()
+            onNodeWithText("平台、题材和故事素材将发给当前文本模型，可能收费。").assertIsDisplayed()
             onNodeWithText("取消").performClick()
             runOnIdle {
                 assertFalse(session.running)

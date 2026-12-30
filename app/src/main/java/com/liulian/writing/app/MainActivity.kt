@@ -133,6 +133,8 @@ private fun Workspace(vm: Notebook) {
     val tabs = rememberSaveableStateHolder()
     var stack by rememberSaveable { mutableStateOf<List<Page>>(listOf(Page.Books)) }
     val page = stack.last()
+    // 标签只跟随本次作品浏览：打开子页时保留，作品出栈后再进则从章节开始。
+    var catalogTab by rememberSaveable(vm.book.id, Page.Catalog in stack) { mutableIntStateOf(0) }
     var memoId by rememberSaveable(vm.book.id) { mutableStateOf<String?>(null) }
     var chapterMemo by rememberSaveable(vm.book.id) { mutableStateOf(false) }
     val memo = if (page == Page.Materials) memoId?.let { vm.book.findMemo(it, chapterMemo) } else null
@@ -274,7 +276,9 @@ private fun Workspace(vm: Notebook) {
                                             }
                                         Page.Catalog ->
                                             key(vm.book.id) {
-                                                Catalog(vm, back, open, ask, export) { drawer(Sidebar.Chapters) }
+                                                Catalog(vm, back, open, ask, export, catalogTab, { catalogTab = it }) {
+                                                    drawer(Sidebar.Chapters)
+                                                }
                                             }
                                         Page.Profile -> Profile(vm, open, { sheet = "prompts" }) { sheet = "about" }
                                     }
@@ -315,11 +319,6 @@ private fun Workspace(vm: Notebook) {
                     "about" -> About()
                     "export" -> {
                         Text("导出《${vm.book.title}》", Modifier.padding(14.dp), fontWeight = FontWeight.Bold)
-                        Text(
-                            "交稿可选文本或 Markdown，完整备份请选择 JSON。",
-                            Modifier.padding(horizontal = 14.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
                         ToolGrid {
                             tile(InkIcon.FileText, "纯文本 TXT", "章节标题与正文") {
                                 sheet = ""

@@ -83,12 +83,12 @@ internal fun StudyCards(report: StudyReport, onMessage: (String) -> Unit) {
             if (card == null) {
                 Text(
                     when (topic) {
-                        StudyTopic.World -> "缺少可核对的世界规则。可补充设定揭晓的章节。"
+                        StudyTopic.World -> "请补充揭示世界规则的章节。"
                         StudyTopic.Hook,
                         StudyTopic.Opening ->
-                            if (report.scope == "番茄公开资料") "本次没有可核对的推演。可重新分析榜单简介，或导入第一章正文，查看原作的开篇写法。"
-                            else "没有第一章的有效证据。请从目录第 1 章开始拆解，并保留开头。"
-                        else -> "未找到有出处的特殊优势。可补充主角获得能力或资源的章节。"
+                            if (report.scope == "番茄公开资料") "资料不足，请导入第一章正文。"
+                            else "请从目录第 1 章开头拆解。"
+                        else -> "请补充主角获得能力或资源的章节。"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = c.onSurfaceVariant,

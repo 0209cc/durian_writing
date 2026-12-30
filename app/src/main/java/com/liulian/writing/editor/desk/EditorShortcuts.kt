@@ -24,15 +24,8 @@ internal fun EditorShortcuts(keys: List<String>, edit: (String?) -> Unit, close:
     PaperSheet("快捷输入", close) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("常用短语  ${keys.size} / 24", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            CreateButton("新建", { edit(null) }, enabled = keys.size < 24)
+            CreateButton("添加短语", { edit(null) }, enabled = keys.size < 24)
         }
-        if (keys.isEmpty())
-            Text(
-                "添加常用的人名或短语，写作时点按插入。",
-                Modifier.padding(horizontal = 8.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-            )
         keys.forEach { token ->
             Row(
                 Modifier.fillMaxWidth()
@@ -94,7 +87,7 @@ internal fun ShortcutEditor(keys: List<String>, original: String?, change: (List
                     },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { save() }),
-                placeholder = { Text("输入常用的人名或短语") },
+                placeholder = { Text("人名或短语") },
             )
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (original != null) TextButton(onClick = { deleting = true }) { Text("删除", color = c.error) }
@@ -156,7 +149,7 @@ internal fun EditorInputBar(
                 ) {
                     if (keys.isEmpty())
                         Text(
-                            "点击右侧加号添加快捷输入",
+                            "常用短语",
                             Modifier.padding(start = 4.dp),
                             style = MaterialTheme.typography.bodyMedium,
                             color = c.onSurfaceVariant,

@@ -31,7 +31,6 @@ internal fun AtmosphereSettings(close: () -> Unit) {
             Options(PaperMotion.entries, store.motion, { it.label }, store::selectMotion)
             InkSettingSwitch(store.reduced, store::reduceMotion) {
                 Text("减弱动态", style = MaterialTheme.typography.bodyMedium)
-                Hint("开启后只留静态图案，也遵循系统动画设置。")
             }
             InkRule()
             AmbientSoundEntry()
@@ -45,7 +44,7 @@ internal fun AmbientSoundEntry() {
     val store = LocalAtmosphere.current ?: return
     var open by rememberSaveable { mutableStateOf(false) }
     val summary = when {
-        store.sound == Ambience.Off -> "静音 · 选择环境音"
+        store.sound == Ambience.Off -> "静音"
         store.soundError.isNotEmpty() -> "${store.sound.label} · 已暂停"
         else -> "${store.sound.label} · 音量 ${store.volume}%"
     }
@@ -117,7 +116,6 @@ internal fun AmbientSoundSettings(close: () -> Unit) {
                     LineButton({ store.selectSound(store.sound) }) { Text("重试") }
                 }
             }
-            Hint("选择后在所有页面循环播放，切到后台时暂停。")
             InkRule()
             SoundChoices(store)
             InkButton(close, Modifier.fillMaxWidth()) { Text("完成") }
@@ -198,7 +196,7 @@ private fun FontControls(store: AtmosphereStore) {
         }
         if (store.hasFont) NavIcon(InkIcon.Trash, "移除字体副本", !store.loading, store::removeFont)
     }
-    Hint("支持 ${FONT_LIMIT_MB} MB 以内的 TTF、OTF。仅在本机保留一份副本，不改动原文件。")
+    Hint("TTF / OTF，最大 ${FONT_LIMIT_MB} MB")
     if (pickerError) Warning("无法打开文件选择器，请检查系统文件管理器。") else if (store.fontError.isNotEmpty()) Warning(store.fontError)
 }
 

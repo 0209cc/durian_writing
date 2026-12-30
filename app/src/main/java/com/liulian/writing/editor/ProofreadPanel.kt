@@ -39,13 +39,13 @@ internal fun ProofreadPanel(book: Book, value: TextFieldValue, revise: (TextFiel
     var checked by remember { mutableStateOf(emptySet<Int>()) }
     var failure by remember { mutableStateOf<String?>(null) }
     var cancelled by remember { mutableStateOf(false) }
-    val stale = "正文或章节已变动，请关闭后重新纠错。"
+    val stale = "正文或章节已变，请重开纠错"
     fun blocked(): String? =
         when {
-            book.chapter.finalized || vm.book.chapter.finalized -> "本章已定稿，取消定稿后才能纠错。"
+            book.chapter.finalized || vm.book.chapter.finalized -> "请先取消定稿"
             !source.matches(book, editor) || !source.matches(vm.book, editor) -> stale
-            vm.route != route -> "模型设置已改变，请关闭后重新纠错。"
-            !route.configured || host == null -> "请先在模型管理中登录账号或配置文本模型。"
+            vm.route != route -> "模型设置已变，请重开纠错"
+            !route.configured || host == null -> "请在模型管理中登录或配置文本模型"
             else -> null
         }
     val problem = blocked()
@@ -142,7 +142,7 @@ internal fun ProofreadPanel(book: Book, value: TextFieldValue, revise: (TextFiel
             if (problem != null) {
                 item { Text(problem, color = colors.error) }
             } else if (sections == 0) {
-                item { Text(if (selected) "请选择完整且非空的文字，或切换至本章。" else "本章暂无正文。") }
+                item { Text(if (selected) "请重选文字或切换至本章" else "本章暂无正文") }
             } else {
                 item {
                     Text(
@@ -156,18 +156,18 @@ internal fun ProofreadPanel(book: Book, value: TextFieldValue, revise: (TextFiel
                         when {
                             busy -> "正在检查第 $progress / $sections 段…"
                             failure != null -> failure.orEmpty()
-                            cancelled -> "已停止，不再发送后续段落。正文未修改。"
-                            review == null -> "确认后仅分段发送所选范围的正文，可能产生模型费用。建议需勾选后才会应用。"
+                            cancelled -> "已停止发送，正文未改。"
+                            review == null -> "仅分段发送所选正文，模型可能收费。"
                             else ->
                                 buildString {
                                     append(
                                         when {
-                                            changes.isNotEmpty() -> "共 ${changes.size} 处建议，请核对后勾选。"
-                                            review.rejected > 0 -> "没有可安全应用的建议。"
-                                            else -> "未发现明确错误，正文未修改。"
+                                            changes.isNotEmpty() -> "共 ${changes.size} 处建议。"
+                                            review.rejected > 0 -> "无可用建议。"
+                                            else -> "未发现明确错误。"
                                         }
                                     )
-                                    if (review.rejected > 0) append("已忽略 ${review.rejected} 条定位不明、冲突或格式异常的建议。")
+                                    if (review.rejected > 0) append("已忽略 ${review.rejected} 条异常建议。")
                                 }
                         }
                     Text(

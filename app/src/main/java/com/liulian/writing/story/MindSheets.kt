@@ -42,7 +42,7 @@ internal fun MindEdit(outline: MindOutline, i: Int, readOnly: Boolean, close: ()
             else -> {
                 PaperField(draft, { draft = it }, Modifier.fillMaxWidth(), label = { Text("节点内容") }, minLines = 2, maxLines = 6)
                 val invalid = '\n' in draft || '\r' in draft
-                if (invalid) Text("一个节点对应一行，请移除换行后保存。", color = c.error)
+                if (invalid) Text("请删除节点内的换行", color = c.error)
                 val edited = action == MindAction.Edit && draft != node.label
                 Row(horizontalArrangement = PaperSpace.actions) {
                     TextButton(if (action == MindAction.Edit || i == 0) close else ({ action = MindAction.Edit })) { Text("取消") }

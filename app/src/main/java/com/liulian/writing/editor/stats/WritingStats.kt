@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
@@ -161,7 +162,9 @@ internal fun WritingStats(vm: Notebook, back: () -> Unit) {
                     else
                         StatsGrid(
                             visible.map { metric ->
-                                metric.label to
+                                StatsEntry(
+                                    metric.label,
+                                    metric.symbol(),
                                     when (metric) {
                                         WritingMetric.Words -> words.words()
                                         WritingMetric.Duration -> timed?.activeMs?.duration()
@@ -174,7 +177,8 @@ internal fun WritingStats(vm: Notebook, back: () -> Unit) {
                                         WritingMetric.Streak -> "${report.streak(date)}天"
                                         WritingMetric.Books ->
                                             day?.books?.takeIf { it.isNotEmpty() }?.let { "${it.size}本" }
-                                    }
+                                    },
+                                )
                             }
                         )
                     HorizontalDivider()
@@ -201,13 +205,13 @@ internal fun WritingStats(vm: Notebook, back: () -> Unit) {
                             DataLine("本机 · $device", "${n.words()} 字")
                         }
                     if (day == null || day.hours.values.sum() != words) {
-                        Note(if (date in report.words) "只统计已记录的明细，未记录项以 — 显示。" else "当天暂无码字记录。", Modifier.padding(8.dp))
+                        Note(if (date in report.words) "明细不完整" else "当天无记录", Modifier.padding(8.dp))
                     }
                 }
-                StatsSection("码字日历") {
+                StatsSection("码字日历", statsCalendar) {
                     WritingCalendar(report, date, options, choose)
                 }
-                StatsSection("码字趋势", { Choices(listOf("周", "月"), monthly) { monthly = it } }) {
+                StatsSection("码字趋势", statsTrend, { Choices(listOf("周", "月"), monthly) { monthly = it } }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Note("${days.first().short} 至 ${days.last().short}", Modifier.weight(1f))
                         Choices(listOf("字数", "时长"), time) { time = it }
@@ -223,34 +227,36 @@ internal fun WritingStats(vm: Notebook, back: () -> Unit) {
                     }
                     Bars(values, labels, days.indexOf(date), summary, time) { sheet = "trend" }
                 }
-                StatsSection("24 小时分布") {
+                StatsSection("24 小时分布", InkIcon.History) {
                     val peak = day?.hours?.maxByOrNull { it.value }?.takeIf { it.value > 0 }
-                    val hint = if (peak != null) "净增最多：${peak.key} 时，${peak.value.words()} 字" else "按小时统计净增字数"
+                    val hint = if (peak != null) "${peak.key} 时净增最多，${peak.value.words()} 字" else "每小时净增字数"
                     Bars(List(24) { day?.hours?.get(it) }, List(24) { "$it" }, peak?.key, hint, false) {
                         sheet = "hour"
                     }
                 }
-                StatsSection("累计总览") {
-                    val timed = report.recorded.values.filter { it.activeMs + it.idleMs > 0 }
+                StatsSection("累计总览", InkIcon.LayoutGrid) {
+                    val timed = report.recorded.values.filter { it.activeMs + it.idleMs > 0 }.takeIf { it.isNotEmpty() }
                     StatsGrid(
                         listOf(
-                            "累计净增" to report.words.values.sum().words(),
-                            "码字天数" to "${report.productive.size}天",
-                            "最长连续" to "${report.longest}天",
-                            "码字时长" to timed.takeIf { it.isNotEmpty() }?.sumOf { it.activeMs }?.duration(),
-                            "摸鱼时长" to timed.takeIf { it.isNotEmpty() }?.sumOf { it.idleMs }?.duration(),
-                            "单日最高" to report.words.values.maxOrNull()?.words(),
-                            "单日最长时长" to timed.maxOfOrNull { it.activeMs }?.duration(),
-                            "累计摸鱼次数" to timed.takeIf { it.isNotEmpty() }?.sumOf { it.breaks }?.toString(),
-                            "码字书籍" to
+                            StatsEntry("累计净增", InkIcon.Feather, report.words.values.sum().words()),
+                            StatsEntry("码字天数", statsCalendar, "${report.productive.size}天"),
+                            StatsEntry("最长连续", InkIcon.Zap, "${report.longest}天"),
+                            StatsEntry("码字时长", WritingMetric.Duration.symbol(), timed?.sumOf { it.activeMs }?.duration()),
+                            StatsEntry("摸鱼时长", WritingMetric.IdleTime.symbol(), timed?.sumOf { it.idleMs }?.duration()),
+                            StatsEntry("单日最高", InkIcon.Mountain, report.words.values.maxOrNull()?.words()),
+                            StatsEntry("单日最长时长", InkIcon.History, timed?.maxOfOrNull { it.activeMs }?.duration()),
+                            StatsEntry("累计摸鱼次数", WritingMetric.IdleCount.symbol(), timed?.sumOf { it.breaks }?.toString()),
+                            StatsEntry(
+                                "码字书籍",
+                                InkIcon.BookOpen,
                                 report.recorded.values
                                     .flatMap { it.books.keys }
                                     .toSet()
                                     .takeIf { it.isNotEmpty() }
                                     ?.let { "${it.size}本" },
+                            ),
                         )
                     )
-                    Note("截至今天，时长仅含已计时的记录。")
                 }
                 WeeklyReport(report, date)
             }
@@ -293,10 +299,10 @@ internal fun WritingStats(vm: Notebook, back: () -> Unit) {
             }
         "info" ->
             PaperSheet("统计说明", close) {
-                Text("净增 · 新增减去删除，正数才计为码字日。")
-                Text("计时 · 前台首次修改开始。停笔超 60 秒算摸鱼，离开编辑器停止。")
-                Text("速度 · 净增字数 ÷ 有效码字时长。")
-                Text("未记录显示为 —，计划从设置当天生效。")
+                Text("净增字数大于零才算码字日。")
+                Text("首次修改开始计时，离开编辑器停止。停笔超 60 秒算摸鱼。")
+                Text("速度 = 净增字数 ÷ 有效码字时长")
+                Text("未记录的项目显示为 —。")
             }
         "trend" ->
             PaperSheet(if (monthly) "月度明细" else "每周明细", close) {
@@ -336,6 +342,7 @@ private fun DataLine(label: String, value: String) {
 @Composable
 private fun StatsSection(
     title: String,
+    icon: ImageVector,
     action: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -344,6 +351,8 @@ private fun StatsSection(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.tertiary)
+            Spacer(Modifier.width(8.dp))
             Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             action()
         }
@@ -351,16 +360,20 @@ private fun StatsSection(
     }
 }
 
+private data class StatsEntry(val label: String, val icon: ImageVector, val value: String?)
+
 @Composable
-private fun StatsGrid(entries: List<Pair<String, String?>>) {
+private fun StatsGrid(entries: List<StatsEntry>) {
     val c = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth / LocalDensity.current.fontScale >= 260.dp) 3 else 2
+        // 图标、间隙和两侧留白占固定宽度，最长的六字标签跟随系统字号。
+        val cellWidth = 24.dp + 76.dp * LocalDensity.current.fontScale
+        val columns = (maxWidth / cellWidth).toInt().coerceIn(1, 3)
         Column {
             entries.chunked(columns).forEachIndexed { row, line ->
                 if (row > 0) HorizontalDivider(color = LocalMist.current.line)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    line.forEachIndexed { index, (label, value) ->
+                    line.forEachIndexed { index, (label, icon, value) ->
                         Column(
                             Modifier.weight(1f)
                                 .semantics(mergeDescendants = true) {}
@@ -368,7 +381,13 @@ private fun StatsGrid(entries: List<Pair<String, String?>>) {
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Note(label)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(icon, null, Modifier.size(16.dp), tint = c.onSurfaceVariant)
+                                Note(label)
+                            }
                             Text(
                                 value ?: "—",
                                 textAlign = TextAlign.Center,
@@ -421,7 +440,7 @@ private fun Bars(
     val c = MaterialTheme.colorScheme
     val known = values.filterNotNull()
     if (known.isEmpty()) {
-        Note(if (time) "这段时间没有计时记录。" else "这段时间没有字数记录。", Modifier.padding(vertical = 16.dp))
+        Note(if (time) "暂无计时记录" else "暂无字数记录", Modifier.padding(vertical = 16.dp))
         return
     }
     val max = (known.maxOrNull() ?: 0L).coerceAtLeast(0L).toFloat()
@@ -473,7 +492,7 @@ private fun WeeklyReport(report: WritingReport, date: LocalDate, showTitle: Bool
     val total = days.sumOf { report.words[it] ?: 0 }
     val best = days.maxByOrNull { report.words[it] ?: 0 }?.takeIf { (report.words[it] ?: 0) > 0 }
     val timed = days.mapNotNull { report.recorded[it] }.filter { it.activeMs + it.idleMs > 0 }
-    StatsSection(if (showTitle) "码字周报" else "本周概览") {
+    StatsSection(if (showTitle) "码字周报" else "本周概览", InkIcon.FileText) {
         Note("${days.first().short} 至 ${days.last().short}")
         Text(
             "码字 ${days.count { (report.words[it] ?: 0) > 0 }} 天，净增 ${total.words()} 字。",
@@ -506,7 +525,8 @@ private fun WritingCalendar(
     val c = MaterialTheme.colorScheme
     val recordedSince = report.recordedSince
     fun missing(day: LocalDate) = report.missed(day)
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val dayGap = 4.dp
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(dayGap)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             EditorIcon(InkIcon.ChevronLeft, "上个月") { offset-- }
             Text(
@@ -542,18 +562,21 @@ private fun WritingCalendar(
                         Column(
                             Modifier.weight(1f)
                                 .clip(MaterialTheme.shapes.small)
-                                .background(
-                                    when {
-                                        chosen -> c.tertiary
-                                        missed -> c.tertiaryContainer
-                                        else -> Color.Transparent
-                                    }
-                                )
                                 .selectable(chosen, enabled = enabled, role = Role.Button) {
                                     offset = 0
                                     choose(day)
                                 }
                                 .semantics { contentDescription = day.short + (words?.let { "，净增 $it 字" } ?: "") }
+                                // 只内缩色块，保留完整的七等分点击区域及星期对齐。
+                                .padding(horizontal = dayGap / 2)
+                                .background(
+                                    when {
+                                        chosen -> c.tertiary
+                                        missed -> c.tertiaryContainer
+                                        else -> Color.Transparent
+                                    },
+                                    MaterialTheme.shapes.small,
+                                )
                                 .heightIn(min = 48.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
@@ -616,7 +639,7 @@ private fun PlanSheet(goal: Int?, close: () -> Unit, save: (Int?) -> Unit) {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             isError = value.isNotEmpty() && number == null,
         )
-        Note("从今天开始生效，不改变此前的计划和完成率。")
+        Note("今天起生效")
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (goal != null) TextButton(onClick = { save(null) }) { Text("取消计划") }
             Spacer(Modifier.weight(1f))

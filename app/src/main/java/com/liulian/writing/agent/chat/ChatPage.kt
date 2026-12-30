@@ -17,16 +17,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 
-private data class Suggestion(val card: WritingCard, val hint: String, val icon: ImageVector)
+private data class Suggestion(val card: WritingCard, val icon: ImageVector)
 
 private data class AttachmentPreview(val file: ChatFile, val draft: Boolean)
 
 private val shortcuts =
     mapOf(
-        "preset-6" to ("接着上文写" to InkIcon.Feather),
-        "preset-7" to ("打磨人物与对白" to InkIcon.WandSparkles),
-        "preset-8" to ("梳理故事走向" to InkIcon.Workflow),
-        "preset-9" to ("试试新的转折" to InkIcon.Lightbulb),
+        "preset-6" to InkIcon.Feather,
+        "preset-7" to InkIcon.WandSparkles,
+        "preset-8" to InkIcon.Workflow,
+        "preset-9" to InkIcon.Lightbulb,
     )
 
 @Composable
@@ -96,8 +96,8 @@ private fun ChatContent(
             title = { Text("追加到《${book.chapter.title}》？") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("将 ${body.editorCount()} 字写到本章末尾，不含章名和说明。")
-                    if (book.autoMemory) Secondary("写入后将发送本章提取故事记忆，可能计费。可在创意工坊关闭。")
+                    Text("正文 ${body.editorCount()} 字")
+                    if (book.autoMemory) Secondary("将发送本章提取记忆，可能计费")
                     Text(body, fontFamily = LocalWritingFont.current, lineHeight = 28.sp)
                 }
             },
@@ -144,8 +144,8 @@ private fun ChatContent(
                         lineHeight = 26.sp,
                     )
                 }
-            if (!file.canSave) Secondary("此备份没有原件，无法另存。需要原件时请重新选择文件。")
-            else if (file.kind != "inline") Secondary("另存为会复制原件，包括其中可能含有的隐私信息。")
+            if (!file.canSave) Secondary("缺少原件，无法另存")
+            else if (file.kind != "inline") Secondary("原件可能含隐私信息")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LineButton(::changeDraft, Modifier.weight(1f), !vm.busy) {
                     Text(if (draft) "移除附件" else "加入本轮")
@@ -345,11 +345,11 @@ private fun ChatContent(
                 fontFamily = LocalWritingFont.current,
             )
             HorizontalDivider()
-            if (book.chapter.finalized) Text("本章已定稿，重新打开修改后才能改动正文。", style = MaterialTheme.typography.bodySmall)
+            if (book.chapter.finalized) Text("本章已定稿", style = MaterialTheme.typography.bodySmall)
             Text("当前章节：${book.chapter.title}", style = MaterialTheme.typography.bodySmall)
             if (book.autoMemory)
                 Text(
-                    "正文写入后将发送该章提取故事记忆，可能计费。可在创意工坊关闭。",
+                    "写入正文后将发送该章提取记忆，可能计费",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.onSurfaceVariant,
                 )
@@ -398,7 +398,7 @@ private fun ChatContent(
             InkAlert(
                 onDismissRequest = { pendingSave = null },
                 title = { Text("$mode？") },
-                text = { Text("本次回复将写入《${book.title}》的${mode.drop(2)}。如有同项内容，可能会被替换。") },
+                text = { Text("可能覆盖《${book.title}》已有的${mode.drop(2)}") },
                 confirmButton = {
                     TextButton(
                         onClick = {
@@ -430,7 +430,7 @@ private fun Welcome(
             val suggested = shortcuts.keys.mapNotNull { id -> cards.find { it.id == id } }
             (cards.filterNot { it.id.startsWith("preset-") } + suggested).take(4).map { card ->
                 val item = shortcuts[card.id]?.takeIf { defaultPrompts().contains(card) }
-                Suggestion(card, item?.first ?: "绑定提示词", item?.second ?: InkIcon.MessageCircle)
+                Suggestion(card, item ?: InkIcon.MessageCircle)
             }
         }
     val c = MaterialTheme.colorScheme
@@ -465,7 +465,7 @@ private fun Welcome(
                         Row(
                             Modifier.weight(1f)
                                 .fillMaxHeight()
-                                .heightIn(min = 62.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(NoteShape)
                                 .background(LocalMist.current.card.copy(alpha = .055f))
                                 .border(.75.dp, c.outline.copy(.42f), NoteShape)
@@ -475,15 +475,12 @@ private fun Welcome(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(p.icon, null, Modifier.size(19.dp), c.primary)
-                            Column {
-                                Text(
-                                    p.card.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(p.hint, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
-                            }
+                            Text(
+                                p.card.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }

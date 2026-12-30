@@ -191,7 +191,7 @@ private fun ConversationList(vm: Notebook, close: () -> Unit, choose: () -> Unit
         }
     }
     deleting?.let { target ->
-        Confirm("删除这段对话？", "「${target.title}」不会再出现在历史里，已写入作品的内容不受影响。", { deleting = null }) {
+        Confirm("删除这段对话？", "删除「${target.title}」不影响已写入作品的内容。", { deleting = null }) {
             if (!vm.busy)
                 vm.edit(vm.book.copy(chats = vm.book.chats.filterNot { it.id == target.id }.ifEmpty { listOf(Chat()) }))
             deleting = null

@@ -136,9 +136,9 @@ class StoryMemoryScreenTest {
             val vm = openMemory(book)
             runOnIdle { check(vm.route.key.isBlank()) }
             onNodeWithText("通读全书核查").performClick()
-            onNodeWithText("全部 2 章非空正文", substring = true).assertExists()
-            onNodeWithText("可能多次计费", substring = true).assertExists()
-            onNodeWithText("不会修改正文", substring = true).assertExists()
+            onNodeWithText("《${book.title}》共 2 章有正文。", substring = true).assertIsDisplayed()
+            onNodeWithText("正文、记忆和相关设定将分段发给模型，可能多次计费。", substring = true).assertIsDisplayed()
+            onNodeWithText("逐章更新记忆，不改正文。", substring = true).assertIsDisplayed()
             onNodeWithText("取消").performClick()
             onNodeWithText("开始核查").assertDoesNotExist()
             runOnIdle { check(vm.memories.scanState(book) == null && vm.book.chapters == book.chapters) }

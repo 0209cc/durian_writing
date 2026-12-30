@@ -164,7 +164,7 @@ internal fun MaterialReader(
             }
         }
         if (deleting) {
-            Confirm(if (reference == null) "删除这份素材？" else "删除这一章？", "不会删除正文或原始文件。", { deleting = false }) {
+            Confirm(if (reference == null) "删除这份素材？" else "删除这一章？", "保留正文和原文件。", { deleting = false }) {
                 save(book.copy(
                     images = book.images.filterNot { it.id == imageId },
                     story = book.story.copy(knowledge = book.story.knowledge.filterNot { it.id == note?.id }),

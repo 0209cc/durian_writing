@@ -119,7 +119,7 @@ internal fun SubagentPanel(vm: Notebook, close: () -> Unit) {
         }
     PaperSheet("子代理审稿", close) {
         Text(chapter.title, Modifier.padding(horizontal = 10.dp), style = MaterialTheme.typography.titleMedium)
-        Secondary("只发送本章标题、正文和下方要求。不读取草稿、附件或其他章节，不会修改原文。", Modifier.padding(horizontal = 10.dp))
+        Secondary("仅发送本章标题、正文和审稿要求", Modifier.padding(horizontal = 10.dp))
         PaperPanel(Modifier.fillMaxWidth(), 16) {
             Column {
                 Reviewer.entries.forEach { role ->
@@ -131,10 +131,7 @@ internal fun SubagentPanel(vm: Notebook, close: () -> Unit) {
                             .padding(vertical = 8.dp, horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(role.title, style = MaterialTheme.typography.titleSmall)
-                            Secondary(role.focus)
-                        }
+                        Text(role.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                         Checkbox(role in roles, null)
                     }
                 }
@@ -145,7 +142,6 @@ internal fun SubagentPanel(vm: Notebook, close: () -> Unit) {
             { if (it.length <= 600) goal = it },
             Modifier.fillMaxWidth(),
             label = { Text("审稿要求（选填）") },
-            placeholder = { Text("例如：主角此时应该知道信是谁写的吗？") },
             minLines = 2,
             maxLines = 5,
         )
@@ -154,14 +150,14 @@ internal fun SubagentPanel(vm: Notebook, close: () -> Unit) {
                 chapter.body.isBlank() -> "本章还没有正文。"
                 roles.isEmpty() -> "请至少选一位编辑。"
                 task?.tooLong == true -> "本章太长，请拆分章节或调大模型窗口。"
-                !route.configured -> "请先在「我的 → 模型管理」配置模型。"
+                !route.configured -> "请先配置模型"
                 else -> null
             }
         if (hint != null) Text(hint, Modifier.padding(10.dp), color = c.error)
         else if (task != null) {
             Secondary(
-                (if (task.batches > 0) "先分 ${task.batches} 批阅读并汇总笔记，再由编辑审读笔记。" else "") +
-                    "${roles.size} 位编辑独立审稿，主智能体汇总。至少 ${roles.size + 1 + task.batches} 次请求，可能产生费用。",
+                (if (task.batches > 0) "分 ${task.batches} 批 · " else "") +
+                    "${roles.size} 位编辑 · 至少 ${roles.size + 1 + task.batches} 次请求，可能计费",
                 Modifier.padding(10.dp),
             )
         }

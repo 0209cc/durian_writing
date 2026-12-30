@@ -19,6 +19,19 @@ internal fun bookChanges(old: Book, next: Book, receipt: String): String = build
         line("-", original)
         line("+", after)
     }
+    diff("书名", old.title, next.title)
+    diff("简介", old.blurb, next.blurb)
+    if (old.cover != next.cover || old.coverImage != next.coverImage) {
+        // 修改记录会保存在对话里，只记封面类型，不复制图片数据。
+        append("\n封面：${old.coverLabel()} → ${next.coverLabel()}")
+    }
+    if (old.chapters !== next.chapters && old.chapters.size == next.chapters.size) {
+        next.chapters.forEachIndexed { i, item ->
+            val prior = old.chapters[i]
+            if (prior.id == item.id && prior.title != item.title)
+                append("\n目录第 ${i + 1} 位\n- ${prior.title}\n+ ${item.title}")
+        }
+    }
     val ch = old.chapters.find { it.id == next.chapter.id }
     diff("正文", ch?.body, next.chapter.body)
     diff("章纲", ch?.plan, next.chapter.plan)

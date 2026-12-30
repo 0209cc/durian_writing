@@ -34,7 +34,7 @@ internal fun WorkspaceLocation(vm: Notebook, id: String) {
         scope.launch {
             try {
                 withContext(Dispatchers.IO) { store.select(id, uri) }
-                feedback = "位置已更新，仅用于此后生成的文件。"
+                feedback = "保存位置已更新。"
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { feedback = "没有获得该目录的持续写入权限，请另选文件夹。" }
             finally { saving = false }
@@ -61,7 +61,7 @@ internal fun WorkspaceLocation(vm: Notebook, id: String) {
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
             ActionLine(InkIcon.FolderOpen, "文件保存位置", store.label(id)) { expanded = !expanded }
             if (expanded) Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Secondary("本书智能体生成的文件将自动保存。选定位置立即生效，不移动旧文件，也不读取目录中其他内容。")
+                Secondary("仅保存本书新生成的文件，不读取其他文件。")
                 LineButton({
                     try { picker.launch(null) } catch (_: android.content.ActivityNotFoundException) { feedback = "未找到系统文件管理器" }
                 }, Modifier.fillMaxWidth(), enabled = !vm.busy && !saving) { Text("选择文件夹") }

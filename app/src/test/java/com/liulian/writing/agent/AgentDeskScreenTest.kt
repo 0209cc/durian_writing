@@ -69,7 +69,7 @@ class AgentDeskScreenTest {
             shot("agent-child")
             onNode(hasSetTextAction()).performTextReplacement("这段怎么写？")
             onNodeWithContentDescription("发送给子代理").performClick()
-            onNodeWithText("请先在「我的 → 模型管理」配置写作模型。").assertIsDisplayed()
+            onNodeWithText("请先配置模型").assertIsDisplayed()
             runOnIdle { check(!vm.busy && vm.book.chat == chat) }
             onNodeWithContentDescription("返回主对话").performClick()
             onNodeWithContentDescription("子代理").assertIsDisplayed()

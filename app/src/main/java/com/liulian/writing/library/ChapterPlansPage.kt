@@ -134,7 +134,7 @@ private fun ChapterPlansContent(vm: Notebook, back: () -> Unit) {
             } else {
                 Text(
                     when {
-                        !available -> "书库正在处理其他任务，暂时只读"
+                        !available -> "书库忙，暂时只读"
                         vm.saveError -> "保存失败，请先重试"
                         else -> "已填 $filled / ${book.chapters.size} 章　自动保存"
                     },
@@ -235,7 +235,7 @@ private fun ChapterPlansContent(vm: Notebook, back: () -> Unit) {
                 {
                     if (vm.ready && !vm.busy && !vm.importing && !vm.saveError) {
                         val next = draft.applyTo(vm.book)
-                        if (next == null) error = "章节或参考内容已变化，未写入。请核对后重新生成。"
+                        if (next == null) error = "章节或参考内容已变，未写入。请重新生成。"
                         else vm.edit(next)
                         preview = null
                     }
@@ -272,25 +272,24 @@ private fun PlanRequestDialog(
     val targets = remember(plan, from, to) { if (index == null) book.emptyPlanIndices(from, to) else listOf(index) }
     val problem = when {
         index != null -> ""
-        from !in 1..count || to !in from..count -> "请输入 1 到 $count 之间的序号，结束章不能早于起始章。"
-        targets.isEmpty() -> "所选章节都已有章纲。"
-        targets.size > PLAN_BATCH_LIMIT -> "一次最多填 $PLAN_BATCH_LIMIT 章，请缩小范围。"
+        from !in 1..count || to !in from..count -> "章号限 1 至 $count，结束章不能早于起始章"
+        targets.isEmpty() -> "所选章节均有章纲"
+        targets.size > PLAN_BATCH_LIMIT -> "每次最多填 $PLAN_BATCH_LIMIT 章"
         else -> ""
     }
     val configured = route.configured && route.endpoint.isNotBlank()
     val c = MaterialTheme.colorScheme
     EditorDialog(if (index == null) "AI 批量填空" else "AI 生成章纲", close) {
         if (index == null) {
-            Text("按目录序号选择范围（共 $count 章）", Modifier.fillMaxWidth())
+            Text("目录共 $count 章", Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 PlanNumber("起始章", first, Modifier.weight(1f)) { first = it }
                 PlanNumber("结束章", last, Modifier.weight(1f)) { last = it }
             }
             if (problem.isNotEmpty()) Text(problem, Modifier.fillMaxWidth(), color = c.error)
-            else Text("第 $from 至 $to 章中有 ${targets.size} 章空白。按顺序生成并逐章填入，跳过已有章纲。取消或出错时保留已填内容。", Modifier.fillMaxWidth())
+            else Text("仅补全 ${targets.size} 个空白章纲，中断后保留已填内容。", Modifier.fillMaxWidth())
         } else {
             Text("${index + 1}　${book.chapters[index].title}", Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleMedium)
-            Text("生成后先预览，确认后才会写入本章。", Modifier.fillMaxWidth())
         }
         if (configured) {
             PaperField(
@@ -298,14 +297,13 @@ private fun PlanRequestDialog(
                 { direction = it },
                 Modifier.fillMaxWidth(),
                 label = { Text("创作要求（选填）") },
-                placeholder = { Text("例如：围绕失踪的信件推进冲突") },
                 minLines = 2,
                 maxLines = 4,
                 isError = direction.length > 800,
             )
-            if (direction.length > 800) Text("请将要求缩短至 800 字以内。", color = c.error)
+            if (direction.length > 800) Text("创作要求限 800 字", color = c.error)
             if (problem.isEmpty()) Text(
-                "将向 ${route.model} 发送简介、设定、大纲、全书情节、上章章纲和摘要、本章章纲、摘要及正文节选。每章生成一次，共 ${targets.size} 次，可能产生费用。",
+                "发送简介、设定、情节、提纲、摘要及正文节选至 ${route.model}，共 ${targets.size} 次，可能收费。",
                 Modifier.fillMaxWidth(),
                 color = c.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
@@ -316,7 +314,7 @@ private fun PlanRequestDialog(
                 enabled = enabled && problem.isEmpty() && direction.length <= 800,
             ) { Text(if (index == null) "开始填空" else "生成预览") }
         } else {
-            Text("请先在模型管理中登录账号或配置文本模型。", Modifier.fillMaxWidth(), color = c.error)
+            Text("请在模型管理中登录或配置文本模型", Modifier.fillMaxWidth(), color = c.error)
             InkButton(close, Modifier.fillMaxWidth()) { Text("返回章纲") }
         }
     }

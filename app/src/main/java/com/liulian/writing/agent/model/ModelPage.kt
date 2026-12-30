@@ -51,7 +51,7 @@ internal fun ModelPicker(vm: Notebook, manage: (() -> Unit)?, initialProvider: P
         }
     if (book.providers.isEmpty()) {
         Text(
-            "还没有模型，请先登录账号或添加渠道。",
+            "暂无模型",
             Modifier.fillMaxWidth().padding(vertical = 20.dp),
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyMedium,
@@ -114,7 +114,7 @@ internal fun ModelPicker(vm: Notebook, manage: (() -> Unit)?, initialProvider: P
             contentPadding = PaddingValues(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (filtered.isEmpty()) item { Secondary("没有匹配的模型，换个关键词试试。") }
+            if (filtered.isEmpty()) item { Secondary("没有匹配的模型") }
             items(filtered, key = { it.id }) { m ->
                 val selected = m == model
                 val shape = MaterialTheme.shapes.large
@@ -177,7 +177,7 @@ internal fun ModelPicker(vm: Notebook, manage: (() -> Unit)?, initialProvider: P
             }
         }
     }
-    if (provider.account?.active == false) Secondary("账号授权已失效，请在模型管理中重新登录", Modifier.padding(8.dp))
+    if (provider.account?.active == false) Secondary("授权已失效，请重新登录", Modifier.padding(8.dp))
     else if (provider.account == null && provider.key.isBlank()) Secondary("此渠道尚未配置 API Key", Modifier.padding(8.dp))
     Row(
         Modifier.fillMaxWidth().padding(top = 10.dp),
@@ -252,7 +252,7 @@ internal fun ModelPage(vm: Notebook, back: () -> Unit) {
                 }
             }
         }
-        Secondary("账号授权和自定义密钥仅在本机加密保存。模型调用按所选渠道的套餐或余额计费。", Modifier.padding(6.dp))
+        Secondary("模型调用按渠道计费", Modifier.padding(6.dp))
     }
     picker?.let { p -> PaperSheet("切换模型", { picker = null }) { ModelPicker(vm, null, p) { picker = null } } }
 }
@@ -337,10 +337,9 @@ private fun ChannelEditor(vm: Notebook, original: Provider, close: () -> Unit) {
                         singleLine = true,
                         label = { Text("渠道名称") },
                     )
-                    Secondary("请使用支持工具调用的 Chat Completions 接口。", Modifier.padding(horizontal = 6.dp))
                 }
             }
-            SectionCaption("连接")
+            SectionCaption("连接 · Chat Completions")
             PaperPanel(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = 10.dp, vertical = 14.dp)) {
                     PaperField(
@@ -422,7 +421,7 @@ private fun ChannelEditor(vm: Notebook, original: Provider, close: () -> Unit) {
                             }
                         },
                     )
-                    if (!adding && changedAddress) Secondary("地址变更后需重新填写密钥和请求头。", Modifier.padding(6.dp))
+                    if (!adding && changedAddress) Secondary("地址已变更，请重填密钥和请求头", Modifier.padding(6.dp))
                 }
             }
             PaperPanel(Modifier.fillMaxWidth()) {
@@ -454,11 +453,9 @@ private fun ChannelEditor(vm: Notebook, original: Provider, close: () -> Unit) {
                             scope.launch {
                                 try {
                                     val list = route.fetchModels()
-                                    vm.harness.modelListing(route, list.size)
                                     if (endpoint.trim() != route.endpoint) return@launch
                                     if (list.isEmpty()) message = "没有找到模型，请手动添加" else fetched = list
                                 } catch (e: IOException) {
-                                    vm.harness.modelListing(route, null)
                                     message = e.message.orEmpty()
                                 } finally {
                                     fetching = false
@@ -478,7 +475,7 @@ private fun ChannelEditor(vm: Notebook, original: Provider, close: () -> Unit) {
                                     overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.titleSmall,
                                 )
-                                Secondary("${model.contextLimit.shortTokens()} tokens · ${model.thinking.label} · 点按编辑", lines = 2)
+                                Secondary("${model.contextLimit.shortTokens()} tokens · ${model.thinking.label}", lines = 2)
                             }
                             IconButton({ models = models - model }) {
                                 Icon(InkIcon.X, "移除 ${model.title}", Modifier.size(20.dp))
@@ -524,7 +521,7 @@ private fun ChannelEditor(vm: Notebook, original: Provider, close: () -> Unit) {
             dismissButton = { TextButton({ discard = false }) { Text("继续编辑") } },
         )
     if (deleting)
-        Confirm("删除渠道", "将删除该渠道的模型和本机密钥，不影响作品或对话。", { deleting = false }) {
+        Confirm("删除渠道", "同时删除该渠道的模型和本机密钥", { deleting = false }) {
             deleting = false
             vm.configure(vm.models.remove(original.id), close)
         }

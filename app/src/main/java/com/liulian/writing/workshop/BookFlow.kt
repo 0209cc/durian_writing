@@ -64,7 +64,7 @@ internal fun BookFlow(vm: Notebook, back: () -> Unit, openBook: () -> Unit, sett
         }
         if (d == null) {
             if (session.readError) {
-                FlowHint("无法读取草稿，为避免覆盖，已停止保存。", true)
+                FlowHint("草稿读取失败，已停止保存。", true)
                 LineButton(session::load) { Text("重新读取") }
             } else InkProgress(Modifier.fillMaxWidth())
             return@Column
@@ -95,7 +95,7 @@ internal fun BookFlow(vm: Notebook, back: () -> Unit, openBook: () -> Unit, sett
                 InkProgress(Modifier.fillMaxWidth())
                 Text(session.status, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = c.primary)
                 LineButton(session::pause, Modifier.fillMaxWidth()) { Text("暂停生成") }
-                FlowHint("离开页面会暂停任务。已完成的步骤会保留，正在生成的部分需要重新请求。")
+                FlowHint("离开会暂停，当前步骤需重新生成。")
             }
             return@Column
         }
@@ -140,19 +140,15 @@ internal fun BookFlow(vm: Notebook, back: () -> Unit, openBook: () -> Unit, sett
                             }
                             FlowHeading("写作方式")
                             FlowChoice(d.continuous, "逐章确认", "连续写作") { session.change(d.copy(continuous = it)) }
-                            FlowHint(if (d.continuous) "建书后可连续生成并自动写入空章。开始前会再次确认。" else "先看细纲和正文，满意后再写入书库。")
-                            FlowHint("草稿保存在本机。使用生成或调整时，相关素材会发送给当前文本模型，可能产生费用。")
+                            FlowHint(if (d.continuous) "建书后可连续生成并自动写入空章。" else "先看细纲和正文，满意后再写入书库。")
                         }
                         FlowStage.Options -> FlowOptions(d, session) { session.one(vm, FlowPart.Style) }
                         FlowStage.Outline,
                         FlowStage.Setting -> {
                             val outline = stage == FlowStage.Outline
                             val parts = if (outline) outlineParts else settingParts
-                            FlowHeading(if (outline) "确定故事走向" else "补齐故事里的细节")
-                            FlowHint(
-                                if (outline) "总纲必填。可手写或用模型补全，开篇先规划 ${d.opening} 章。"
-                                else "设定可以留空，建书后也能在作品里补充。每行一项，人物和场景用「名称｜描述」。"
-                            )
+                            FlowHeading(if (outline) "确定故事走向" else "故事设定 · 选填")
+                            if (outline) FlowHint("总纲必填，开篇规划 ${d.opening} 章。")
                             val count = parts.count { d[it].isBlank() }
                             if (count > 0)
                                 LineButton({ session.fill(vm, parts) }, Modifier.fillMaxWidth()) {
@@ -164,7 +160,7 @@ internal fun BookFlow(vm: Notebook, back: () -> Unit, openBook: () -> Unit, sett
                         }
                         FlowStage.Build -> {
                             FlowHeading("确认新书")
-                            FlowField(d[FlowPart.Title], "书名", "给新书取名") { session.change(d.edit(FlowPart.Title, it)) }
+                            FlowField(d[FlowPart.Title], "书名") { session.change(d.edit(FlowPart.Title, it)) }
                             TextButton({
                                 if (d[FlowPart.Title].isBlank()) session.one(vm, FlowPart.Title)
                                 else adjust = FlowPart.Title
@@ -172,8 +168,7 @@ internal fun BookFlow(vm: Notebook, back: () -> Unit, openBook: () -> Unit, sett
                                 Text("拟个书名")
                             }
                             FlowHint("${d.length} 章 · 每章约 ${d.words} 字 · ${if (d.continuous) "连续写作" else "逐章确认"}")
-                            if (vm.library.books.any { it.title == d.name }) FlowHint("书库里有同名作品。将另建一本，不改动原书。")
-                            FlowHint("创建后可在作品中修改总纲、章节蓝图、人物、知识与伏笔。生成正文需要另行启动。")
+                            if (vm.library.books.any { it.title == d.name }) FlowHint("已有同名作品，将另建一本。")
                             (outlineParts + settingParts + FlowPart.Rules)
                                 .filter { d[it].isNotBlank() }
                                 .forEach { part ->
@@ -260,7 +255,7 @@ internal fun BookFlow(vm: Notebook, back: () -> Unit, openBook: () -> Unit, sett
             }
         }
     remove?.let { row ->
-        FlowConfirm("删除工作流草稿？", "将删除「${row.name}」的未写入内容。书库中的作品不受影响。", "删除草稿", { remove = null }) {
+        FlowConfirm("删除工作流草稿？", "仅删除「${row.name}」未写入的内容。", "删除草稿", { remove = null }) {
             session.remove(row.id, vm.library)
             remove = null
             history = false
@@ -269,8 +264,7 @@ internal fun BookFlow(vm: Notebook, back: () -> Unit, openBook: () -> Unit, sett
     adjust?.let { part ->
         if (d != null)
             PaperSheet("调整${part.label}", { adjust = null }) {
-                FlowHint("生成后可以对照原稿，采纳前不会替换。")
-                FlowField(d.instruction, "调整意见", "例如：让人物的选择更难，保留原结局", 3) { session.change(d.copy(instruction = it)) }
+                FlowField(d.instruction, "调整意见", lines = 3) { session.change(d.copy(instruction = it)) }
                 InkButton(
                     {
                         session.one(vm, part, d.instruction.ifBlank { "换一种表达和构思，给出另一版" })
@@ -313,14 +307,14 @@ private fun FlowOptions(d: BookFlowDraft, s: BookFlowSession, generateStyle: () 
         else Row(Modifier.fillMaxWidth(), horizontalArrangement = PaperSpace.fields) { numbers(Modifier.weight(1f)) }
     }
     FlowHint(
-        if (d.valid) "预计约 ${(d.size ?: 0) * (d.budget ?: 0)} 字。实际字数取决于模型输出。" else "章数为 1 至 300，每章 300 至 10000 字。",
+        if (d.valid) "全书约 ${(d.size ?: 0) * (d.budget ?: 0)} 字" else "1–300 章，每章 300–10000 字。",
         !d.valid,
     )
     FlowChoice(d.voice == "第三人称", "第一人称", "第三人称") { s.change(d.copy(voice = if (it) "第三人称" else "第一人称")) }
     FlowHeading("创作方向 · 选填")
-    FlowField(d.genre, "题材", "例如：近未来悬疑") { s.change(d.copy(genre = it)) }
+    FlowField(d.genre, "题材") { s.change(d.copy(genre = it)) }
     PublishingMenu(d.platform) { s.change(d.selectPlatform(it)) }
-    FlowField(d.style, "文风", "选择平台获取推荐，也可直接填写", 3) { s.change(d.edit(FlowPart.Style, it)) }
+    FlowField(d.style, "文风", lines = 3) { s.change(d.edit(FlowPart.Style, it)) }
     val platform = PublishingPlatform.match(d.platform)
     var useModel by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -343,7 +337,7 @@ private fun FlowOptions(d: BookFlowDraft, s: BookFlowSession, generateStyle: () 
     if (useModel)
         FlowConfirm(
             "生成文风候选？",
-            "将发送平台、题材和故事素材给当前文本模型，可能产生费用。采纳前不会替换现有文风。",
+            "平台、题材和故事素材将发给当前文本模型，可能收费。",
             "生成候选",
             { useModel = false },
         ) {
@@ -351,8 +345,8 @@ private fun FlowOptions(d: BookFlowDraft, s: BookFlowSession, generateStyle: () 
             generateStyle()
         }
     FlowField(d.lead, "主角", "姓名、身份与动机") { s.change(d.copy(lead = it)) }
-    FlowField(d.audience, "目标读者", "希望写给谁看？") { s.change(d.copy(audience = it)) }
-    FlowField(d[FlowPart.Rules], "写作要求", "叙事节奏、措辞偏好、禁用情节等", 3) { s.change(d.edit(FlowPart.Rules, it)) }
+    FlowField(d.audience, "目标读者") { s.change(d.copy(audience = it)) }
+    FlowField(d[FlowPart.Rules], "写作要求", lines = 3) { s.change(d.edit(FlowPart.Rules, it)) }
     FlowProof(d, s)
 }
 
@@ -372,7 +366,7 @@ private fun FlowWriting(
         val owned = d.owned(book)
         val remaining = d.pending(book)
         val count = owned.count { it.body.isNotEmpty() }
-        FlowHint("已有正文 $count 章 · 可写 ${remaining.size} 章。跳过已有正文、定稿、删除及手动新增的章节。")
+        FlowHint("已有正文 $count 章 · 可写 ${remaining.size} 章")
         LineButton(
             {
                 d.bookIn(vm.library)?.let { current ->
@@ -386,23 +380,22 @@ private fun FlowWriting(
         }
         val chapter = remaining.firstOrNull()
         if (chapter?.id != d.target && d.hasWork) {
-            FlowHint("原章节已变动，草稿不能写入其他章节。请先复制需要保留的文字，或到目录恢复原章。", true)
+            FlowHint("原章已变动，无法写入。请复制草稿或恢复原章。", true)
             LineButton({ discard = true }) { Text("放弃本章草稿") }
             if (discard)
-                FlowConfirm("放弃本章草稿？", "未写入的细纲、正文与校读意见将被丢弃。", "放弃", { discard = false }) {
+                FlowConfirm("放弃本章草稿？", "将丢失未写入的细纲、正文和校读意见。", "放弃", { discard = false }) {
                     s.change(d.forChapter(null).reconcile(vm.library))
                     discard = false
                 }
         } else if (chapter == null) {
             FlowHeading("没有待写的空章")
-            FlowHint("可以到作品目录继续编辑，或从右上角的草稿列表新建工作流。")
             return
         } else if (chapter.id == d.target) {
             FlowHeading(chapter.title)
             if (chapter.plan.isNotBlank()) FlowHint(chapter.plan)
             FlowChoice(d.continuous, "逐章确认", "连续写作") { s.change(d.copy(continuous = it)) }
             FlowProof(d, s)
-            FlowHint("细纲、正文和校读会引用全书有效记忆，含后文记忆。超长记忆会分批阅读，可能多次计费。")
+            FlowHint("引用全书记忆（含后文），过长可能多次计费。")
             val hasBody = d[FlowPart.Body].isNotBlank()
             if (!hasBody || d.proof && d[FlowPart.Check].isBlank()) {
                 InkButton({ s.write(vm, false) }, Modifier.fillMaxWidth()) {
@@ -420,7 +413,7 @@ private fun FlowWriting(
                 if (batch)
                     FlowConfirm(
                         "开始连续写作？",
-                        "将按顺序补齐细纲和正文，自动写入 ${remaining.size} 个空章，包括当前草稿。${if (d.proof) "发现校读问题会暂停。" else "不进行校读。"}${if (book.autoMemory) "写入后提取故事记忆。" else ""}每章通常请求模型 ${(if (d.proof) 3 else 2) + (if (book.autoMemory) 1 else 0)} 次，超长正文或全书记忆会增加分批调用和费用。",
+                        "自动写入 ${remaining.size} 个空章（含当前草稿）。${if (d.proof) "校读有问题时暂停。" else "不校读。"}${if (book.autoMemory) "写入后提取记忆。" else ""}每章约调用模型 ${(if (d.proof) 3 else 2) + (if (book.autoMemory) 1 else 0)} 次，正文或记忆过长可能额外收费。",
                         "开始写作",
                         { batch = false },
                     ) {
@@ -437,14 +430,14 @@ private fun FlowWriting(
                     }
                 } else FlowEditor(d, part, s, vm) { adjust(part) }
             }
-            if (hasBody && book.autoMemory) FlowHint("写入后将调用一次模型提取本章记忆，可能计费。可在创意工坊的故事记忆中关闭。")
+            if (hasBody && book.autoMemory) FlowHint("写入后另调用一次模型提取记忆，可能收费。")
             if (hasBody)
                 InkButton({ s.publish(vm) }, Modifier.fillMaxWidth()) {
                     Text("确认写入本章 · ${d[FlowPart.Body].editorCount()} 字")
                 }
             return
         }
-    } else FlowHint("原书不在书库中，请先检查回收站。不会改写其他作品。", true)
+    } else FlowHint("未找到原书，请检查回收站。", true)
     chapterParts
         .filter { d[it].isNotEmpty() }
         .forEach { part ->
@@ -466,7 +459,7 @@ private fun FlowEditor(d: BookFlowDraft, part: FlowPart, s: BookFlowSession, vm:
             FlowPart.Cast -> "每行一人：姓名｜人物档案"
             FlowPart.World -> "每行一项：场景名｜场景设定"
             FlowPart.Threads -> "每行一条伏笔或支线"
-            else -> "输入${part.label}，也可以让模型生成"
+            else -> null
         }
     FlowField(d[part], part.label, hint, if (part == FlowPart.Body) 8 else 3) { s.change(d.edit(part, it)) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = PaperSpace.actions) {
@@ -484,7 +477,7 @@ private fun FlowCandidate(d: BookFlowDraft, candidate: FlowProposal, session: Bo
         FlowHint("原稿")
         SelectionContainer { Text(d[candidate.part], Modifier.padding(horizontal = 6.dp)) }
     }
-    FlowField(candidate.text, "修改稿", "可直接编辑候选内容", 6) { session.change(d.copy(proposal = candidate.copy(text = it))) }
+    FlowField(candidate.text, "修改稿", lines = 6) { session.change(d.copy(proposal = candidate.copy(text = it))) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         LineButton({ session.change(d.copy(proposal = null, instruction = "")) }, Modifier.weight(1f)) { Text("保留原稿") }
         InkButton({ session.change(d.applyProposal()) }, Modifier.weight(1f), enabled = candidate.text.isNotBlank()) {
@@ -494,13 +487,13 @@ private fun FlowCandidate(d: BookFlowDraft, candidate: FlowProposal, session: Bo
 }
 
 @Composable
-private fun FlowField(value: String, title: String, hint: String, lines: Int = 1, change: (String) -> Unit) {
+private fun FlowField(value: String, title: String, hint: String? = null, lines: Int = 1, change: (String) -> Unit) {
     PaperField(
         value,
         change,
         Modifier.fillMaxWidth(),
         label = { Text(title) },
-        placeholder = { Text(hint) },
+        placeholder = if (hint == null) null else { { Text(hint) } },
         singleLine = lines == 1,
         minLines = lines,
         maxLines = if (lines == 1) 1 else 15,

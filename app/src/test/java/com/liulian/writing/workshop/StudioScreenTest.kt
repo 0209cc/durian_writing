@@ -57,12 +57,14 @@ class StudioScreenTest {
             onNodeWithText("内置 · 始终启用 · 只读").assertIsDisplayed()
             shot("writing-skill")
             for (doc in protectedSkills) {
-                onNodeWithText(doc.name).performScrollTo().performClick()
-                onNodeWithText("内置技能不可编辑或删除", substring = true).assertIsDisplayed()
+                onNodeWithText(doc.name).assert(hasText(doc.description)).performScrollTo().performClick()
+                onNode(hasAnyAncestor(isDialog()) and hasText(doc.name)).assertIsDisplayed()
                 onNode(hasAnyAncestor(isDialog()) and hasText(doc.description)).assertIsDisplayed()
                 onNodeWithText(doc.body.lineSequence().first(), substring = true).assertDoesNotExist()
                 onNode(hasAnyAncestor(isDialog()) and hasSetTextAction()).assertDoesNotExist()
-                onNode(hasAnyAncestor(isDialog()) and hasText("删除")).assertDoesNotExist()
+                for (action in listOf("编辑", "保存", "删除", "删除配置")) {
+                    onNode(hasAnyAncestor(isDialog()) and hasText(action)).assertDoesNotExist()
+                }
                 if (doc == polishSkill) {
                     shot("skill-summary", true)
                     onNodeWithText("来源与许可").performClick()
@@ -71,7 +73,7 @@ class StudioScreenTest {
                 }
                 onNodeWithText("关闭").assertIsDisplayed().performClick()
             }
-            onNodeWithText("对白打磨").performScrollTo().performClick()
+            onNodeWithText("对白打磨").assert(hasText("按人物身份、动机和潜台词修改对白")).performScrollTo().performClick()
             onNodeWithText("技能正文").performScrollTo().assertIsDisplayed()
             onNodeWithText("取消").performClick()
             Unit

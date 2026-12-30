@@ -96,8 +96,8 @@ internal suspend fun searchWritingSources(
     val deepSeek = url == DEEPSEEK_SEARCH_URL
     val approval = McpApproval(
         "$label · ${endpoint.host}", "联网搜索", query,
-        "检索词将发送到 ${endpoint.host}，结果将返回写作模型。" +
-            (if (deepSeek) "本次搜索可能产生 API 费用。" else "") + "不要发送私密内容，网页摘要仅供参考。",
+        "检索词发给 ${endpoint.host}，结果发给模型" +
+            (if (deepSeek) "，可能产生 API 费用" else ""),
     )
     if (!confirm(approval)) throw WritingPluginError("用户已拒绝，不得重试")
     currentCoroutineContext().ensureActive()

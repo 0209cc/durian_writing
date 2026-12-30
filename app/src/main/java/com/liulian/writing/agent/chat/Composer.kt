@@ -68,16 +68,16 @@ private fun Route.sendTarget() = "发送给 ${runCatching { url().host }.getOrDe
 internal fun Route.attachmentWarning(files: List<ChatFile>): String = when {
     files.isEmpty() -> ""
     !configured -> "请先设置接收附件的模型"
-    !accepts(files) -> "当前模型仅接收文本，请切换图文模型或移除视觉附件"
-    files.any { it.visual && !it.canSave } -> "备份不含图片、视频或 PDF 原件，请移除或重新添加"
-    files.any { it.kind == "binary" } -> "暂不支持此格式，只能发送文件信息"
+    !accepts(files) -> "当前模型仅接收文本，请切换图文模型"
+    files.any { it.visual && !it.canSave } -> "缺少原件，请移除或重新添加"
+    files.any { it.kind == "binary" } -> "格式不支持，仅发送文件信息"
     else -> ""
 }
 
 internal fun Route.attachmentNotice(files: List<ChatFile>): String {
     if (files.isEmpty()) return ""
     if (!configured) return "请先设置接收附件的模型"
-    if (!accepts(files)) return "当前模型仅接收文本，请切换图文模型或移除视觉附件"
+    if (!accepts(files)) return "当前模型仅接收文本，请切换图文模型"
     val limit = files.framesPerFile()
     val scopes = files.map { file ->
         when {
@@ -158,7 +158,7 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
     fun stillCurrent() = book == vm.book && cards == vm.boundCards && route == vm.route && !vm.importing && !vm.busy
     fun prepareSend() {
         if (checking) return
-        if (!route.accepts(chat.files)) return vm.notify("当前模型仅接收文本，请切换图文模型或移除图片、视频和 PDF。")
+        if (!route.accepts(chat.files)) return vm.notify("请切换图文模型或移除图片、视频和 PDF")
         pending = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 val prompt = chat.requestText(cards)
@@ -196,8 +196,8 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
                     check.coverage?.let { coverage ->
                         Text("全书记忆覆盖 ${coverage.covered} / ${coverage.written} 章（不计空章）")
                         if (coverage.missing > 0)
-                            Text("${coverage.missing} 章尚未提取或正文已修改。本轮只用有效记录；如需补齐，请先到故事记忆通读全书。")
-                        if (check.later) Text("包含后文记忆，不附加未关联的后文原稿。")
+                            Text("${coverage.missing} 章记忆缺失或已过期")
+                        if (check.later) Text("含后文记忆")
                     }
                     chat.files.forEach { file ->
                         Column {
@@ -205,9 +205,9 @@ internal fun Composer(vm: Notebook, field: FocusRequester, tools: () -> Unit, se
                             Text(file.summary)
                         }
                     }
-                    if (chat.files.any { it.visual && it.canSave }) Text("需支持看图的模型。每轮最多 8 张缩略图或抽样帧，可能遗漏细节并增加费用。")
-                    if (batches > 0) Text("首轮阅读 $batches 批，另需汇总和回答。多次调用会增加费用。")
-                    if (chat.files.isNotEmpty()) Text("发送文件名及可读内容，工具可能重复发送。原件留在本机，作品备份含提取文本。")
+                    if (chat.files.any { it.visual && it.canSave }) Text("每轮最多 8 张缩略图或抽帧，可能漏读并增加费用")
+                    if (batches > 0) Text("首轮 $batches 批，另需汇总和回答，可能多次计费")
+                    if (chat.files.isNotEmpty()) Text("文件名和可读内容可能重复发送。备份含提取文本")
                 }
             },
             dismissButton = { TextButton({ review = null }) { Text("取消") } },

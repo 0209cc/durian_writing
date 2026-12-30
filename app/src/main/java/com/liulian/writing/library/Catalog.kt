@@ -29,11 +29,12 @@ internal fun Catalog(
     open: (Page) -> Unit,
     ask: (String) -> Unit,
     export: () -> Unit,
+    tab: Int,
+    selectTab: (Int) -> Unit,
     chapters: () -> Unit,
 ) {
     val book = vm.book
     val c = MaterialTheme.colorScheme
-    var tab by rememberSaveable(book.id) { mutableIntStateOf(0) }
     var reverse by rememberSaveable { mutableStateOf(false) }
     var panel by rememberSaveable { mutableStateOf("") }
     var rename by remember { mutableStateOf<Chapter?>(null) }
@@ -70,7 +71,7 @@ internal fun Catalog(
                     val active = index == tab
                     Box(
                         Modifier.widthIn(min = 48.dp).heightIn(min = 50.dp).selectable(active, role = Role.Tab) {
-                            tab = index
+                            selectTab(index)
                         },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -309,7 +310,7 @@ internal fun Catalog(
                         close()
                         open(Page.ChapterTrash)
                     }
-                    tile(InkIcon.NotebookText, "全书章纲", "逐章编辑或 AI 填空") {
+                    tile(InkIcon.NotebookText, "全书章纲") {
                         close()
                         open(Page.ChapterPlans)
                     }

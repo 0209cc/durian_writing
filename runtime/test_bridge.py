@@ -1,6 +1,7 @@
-"""测试时依次传入运行程序的路径和解压后的运行环境目录"""
+"""在 Linux 测试环境传入 Node 路径及独立工作目录，使用 npm 全局安装的 DSH。"""
 
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -9,16 +10,24 @@ import threading
 here = pathlib.Path(__file__).resolve().parent
 node, root = sys.argv[1], pathlib.Path(sys.argv[2])
 subprocess.run([sys.executable, str(here / "prepare.py"), str(root)], check=True)
-cli = [node, "--import", "./bridge.mjs", "node_modules/@deepseek-ai/dsh/lib/bin.js", "--profile", "writing"]
+pkg = pathlib.Path(subprocess.check_output(["npm", "root", "-g"], text=True).strip()) / "@deepseek-ai/dsh"
+version = json.loads((pkg / "package.json").read_text("utf8"))["version"]
+modules = root / "node_modules"
+if not modules.exists():
+    modules.symlink_to(pkg / "node_modules", target_is_directory=True)
+assert modules.resolve() == (pkg / "node_modules").resolve()
+os.environ["WRITING_LINUX"] = "tawcroot"
+cli = [node, "--import", "./bridge.mjs", str(pkg / "lib/bin.js"), "--profile", "writing"]
 
 
 def frames(result):
     lines = result.stdout.splitlines()
     logs = [line for line in lines if not line.startswith("DSH/1 ")]
-    assert any(line.startswith("dsh: writing ready") for line in logs)
-    assert any(line.endswith("turn/end completed") for line in logs)
+    assert not any(line.startswith("dsh: writing ready") for line in logs)
     assert not any("窗边的猫" in line or "原稿.md" in line for line in logs)
-    return [json.loads(line[6:]) for line in lines if line.startswith("DSH/1 ")]
+    rows = [json.loads(line[6:]) for line in lines if line.startswith("DSH/1 ")]
+    assert rows[0] == dict(type="ready", value=version)
+    return rows
 
 # 后面的测试直接修改本轮数据和工具调用所以输入列表会跟着更新
 turn = dict(
@@ -78,7 +87,7 @@ assert [r["type"] for r in rows] == ["ready", "request", "trace", "request", "fi
 assert json.loads(rows[4]["value"]) == dict(name="原稿.md", text="窗边的灯")
 print("Node attachment edit passed")
 
-# 官方运行环境和轻量智能体都应在调用技能后才发送技能正文
+# 仅在调用技能后发送技能正文
 name = "中文小说创作"
 turn["skills"] = [dict(name=name, description="用于续写和拆书", body="核实人物所知与伏笔回收条件。")]
 call["function"] = dict(name="skill", arguments=json.dumps(dict(name=name)))
@@ -108,14 +117,17 @@ with subprocess.Popen(cli, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PI
     deadline.start()
     try:
         turn['history'] = [dict(role='assistant', content='上一轮')]
-        logs = []
+        events = []
         for line in proc.stdout:
             if not line.startswith('DSH/1 '):
-                logs.append(line)
                 continue
             frame = json.loads(line[6:])
             if frame['type'] == 'ready':
+                assert frame['value'] == version
                 response = turn
+            elif frame['type'] == 'event':
+                events.append(json.loads(frame['value']))
+                continue
             elif frame['type'] == 'request':
                 body = json.loads(frame['value'])
                 assert [m['content'] for m in body['messages']] == ['测试', '上一轮', '测试']
@@ -131,9 +143,9 @@ with subprocess.Popen(cli, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PI
         else:
             raise AssertionError('CLI exited without an answer')
         assert proc.wait(4) == 0
-        assert any('turn/end completed' in s for s in logs)
+        assert events[-1]['type'] == 'turn/end' and events[-1]['detail'] == 'completed'
         stderr.join()
-        assert 'dsh 0.3.0-rc.3' in ''.join(errors)
+        assert '上一轮' not in ''.join(errors)
         assert not (root / f'turn-{proc.pid}').exists()
         print('Interactive CLI history, logs, exit and cleanup passed')
     finally:

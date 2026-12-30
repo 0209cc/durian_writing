@@ -35,11 +35,11 @@ private val CardKind.icon
 private val CardKind.example
     get() =
         when (this) {
-            CardKind.Prompt -> "写下常用指令，例如：保留原意，用动作和对话代替心理说明。"
-            CardKind.Outline -> "故事起点、主要矛盾、关键转折和结局"
-            CardKind.Plot -> "场景、出场人物、事件起因与结果"
-            CardKind.Character -> "身份、动机、秘密、说话习惯与人物关系"
-            CardKind.Clue -> "埋下的线索、读者可能的误解和回收时机"
+            CardKind.Prompt -> "常用写作指令"
+            CardKind.Outline -> "起点、冲突、转折、结局"
+            CardKind.Plot -> "场景、人物、事件"
+            CardKind.Character -> "身份、动机、人物关系"
+            CardKind.Clue -> "线索与回收时机"
         }
 
 @Composable
@@ -76,12 +76,12 @@ internal fun CardShelf(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             item {
-                CreateButton("新建$label", create, tonal = true)
-            }
-            if (cards.isEmpty())
-                item {
-                    Text("建卡后可在智能体中调用", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+                InkButton(onClick = create, compact = true) {
+                    Icon(InkIcon.Plus, null, Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("新建$label", style = MaterialTheme.typography.labelMedium)
                 }
+            }
             items(cards, key = { it.id }) { card ->
                 val used = card.id in attached
                 Row(
@@ -252,11 +252,6 @@ internal fun CardMenu(vm: Notebook, initialKind: CardKind, close: () -> Unit, bo
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                if (multiple) "可跨分类选择" else "点卡片绑定到智能体",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = c.primary,
-                            )
                         }
                     }
                     if (matches.isEmpty())
@@ -277,12 +272,6 @@ internal fun CardMenu(vm: Notebook, initialKind: CardKind, close: () -> Unit, bo
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 if (term.isBlank()) {
-                                    Text(
-                                        kind.example,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = c.onSurfaceVariant,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    )
                                     CreateButton(
                                         "新建${kind.label}卡",
                                         {

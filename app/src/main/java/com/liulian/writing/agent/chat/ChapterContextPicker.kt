@@ -95,14 +95,14 @@ internal fun ChapterContextPicker(vm: Notebook, close: () -> Unit) {
             ) {
                 item {
                     Text(
-                        "《${book.title}》 · 写入目标不变",
+                        "《${book.title}》",
                         Modifier.padding(horizontal = 8.dp),
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "每轮按目录顺序发送所选正文，包括勾选的后文。超长内容会分批阅读并汇总，可能产生多次费用。",
+                        "每轮发送所选正文（含后文），分批可能多次计费",
                         Modifier.padding(8.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = c.onSurfaceVariant,

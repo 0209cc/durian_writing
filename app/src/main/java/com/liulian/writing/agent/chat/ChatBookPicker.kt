@@ -127,7 +127,7 @@ internal fun ChatBookSheet(library: Library, close: () -> Unit, shelfOnly: Boole
                 if (results.isEmpty())
                     item {
                         Text(
-                            if (query.isBlank()) "书架暂无作品，请先新建或恢复作品" else "没有匹配的作品，请换个关键词",
+                            if (query.isBlank()) "书架暂无作品" else "没有匹配的作品",
                             Modifier.padding(16.dp),
                             color = colors.onSurfaceVariant,
                         )

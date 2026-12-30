@@ -81,14 +81,14 @@ internal fun EditorLayout(
         }
         Spacer(Modifier.height(4.dp))
         if (locked) {
-            Text("已定稿，重新打开修改后可排版。")
+            Text("已定稿，解锁后可排版")
             return@PaperSheet
         }
         Text("本章排版", style = MaterialTheme.typography.titleMedium)
         val prefix = if (input.indent) "段首缩进两字符" else "段首不缩进"
         val gap = if (input.doubleBreak) "段间空一行" else "段间不空行"
         Text(
-            "清理每行首尾空白，$prefix，$gap。可撤销。",
+            "清除行首尾空白，$prefix，$gap。可撤销。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -147,7 +147,7 @@ internal fun EditorAssistant(value: TextFieldValue, annotations: String, ask: (S
     PaperSheet("DSH 智能体", close) {
         val c = MaterialTheme.colorScheme
         Text(
-            if (selected) "已选 ${excerpt.editorCount()} 字，确认指令后再发送。" else "将带上本章和相关资料，确认指令后再发送。",
+            if (selected) "已选 ${excerpt.editorCount()} 字，确认后发送" else "确认后发送本章和相关资料",
             Modifier.padding(start = 10.dp, end = 8.dp, bottom = 10.dp),
             color = c.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,

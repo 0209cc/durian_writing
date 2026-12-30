@@ -138,7 +138,7 @@ internal fun LazyListScope.rankList(session: StudySession, enabled: Boolean) {
                 Column(verticalArrangement = PaperSpace.fields) {
                     StudyCaption("${days.size} 份快照 · ${unique.size} 部作品")
                     InkSearch(shelf.query, { shelf.query = it.take(80) }, "跨榜查找书名或作者")
-                    Secondary("选择日期可离线回看。每天更新最近 4 个分类，最多保留 60 份。")
+                    Secondary("每日更新最近 4 个分类，最多保留 60 份。")
                 }
             }
             val query = shelf.query.trim()
@@ -161,7 +161,7 @@ internal fun LazyListScope.rankList(session: StudySession, enabled: Boolean) {
             item {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = PaperSpace.fields) {
                     StudyCaption("题材热度")
-                    Secondary("取本机各榜最近一次快照，同题材内按作品去重，汇总公开在读数。")
+                    Secondary("各榜最新快照，同题材去重")
                     heat.entries
                         .sortedByDescending { it.value }
                         .forEach { (genre, count) ->
@@ -182,7 +182,7 @@ internal fun LazyListScope.rankList(session: StudySession, enabled: Boolean) {
         }
         1 -> {
             if (prior == null) {
-                item { Secondary("同一榜单至少需要两天的快照，才能比较名次和在读变化。") }
+                item { Secondary("查看趋势需同一榜单至少两天的快照") }
                 return
             }
             item {
@@ -240,7 +240,7 @@ internal fun LazyListScope.rankList(session: StudySession, enabled: Boolean) {
                         Text((value ?: "—").toString(), Modifier.padding(start = 12.dp))
                     }
                 }
-                Secondary("按本机样本和简介关键词估算，缺项不计权重。不是平台评分或收益预测。")
+                Secondary("本机估算，缺项不计权重。非平台评分或收益预测。")
             }
             FormRule()
         }

@@ -280,15 +280,15 @@ internal fun StudioGenerator(
                 if (reference) draft.reference = it.coverLimit(2500) else draft.manual = it.coverLimit(2500)
             },
             Modifier.fillMaxWidth(),
-            label = { Text(if (reference) "章节节选 · 可修改（最多 2500 字）" else if (drawing) "地形、地点与方位" else "题材、主角与故事冲突") },
+            label = { Text(if (reference) "章节节选（最多 2500 字）" else if (drawing) "地形、地点与方位" else "题材、主角与故事冲突") },
             minLines = 4,
             maxLines = 7,
             enabled = enabled && valid,
         )
         when {
-            !ready -> Secondary("请先在「我的 → 模型管理」完成配置。")
-            !available -> Secondary("请等待当前任务结束后再发起对话。")
-            else -> Secondary("将新建智能体对话，可继续追问。仅发送框内素材${if (drawing) "" else "和平台要求"}给 $host，可能产生多次调用费用。")
+            !ready -> Secondary("请在「我的」中配置模型。")
+            !available -> Secondary("请等待当前任务结束。")
+            else -> Secondary("框内素材${if (drawing) "" else "和平台要求"}将发给 $host，可能多次计费。")
         }
         InkButton(
             {
@@ -379,7 +379,7 @@ private fun StudioChapters(draft: StudioDraft, source: Book) {
             }
         }
     }
-    Secondary("《${source.title.coverLimit(36)}》可多选。改变勾选会按目录顺序重新摘录，替换下方文字。")
+    Secondary("《${source.title.coverLimit(36)}》改选章节会覆盖下方节选。")
 }
 
 @Composable

@@ -16,13 +16,19 @@ class DeviceAgentTest {
         org.junit.Assume.assumeTrue(app.packageName.endsWith(".testengine"))
         val root = app.noBackupFilesDir.resolve("harness")
         val staging = root.resolve("staging")
+        val port = InstrumentationRegistry.getArguments().getString("proxyPort")?.toInt()
+        val original = java.net.ProxySelector.getDefault()
+        if (port != null) java.net.ProxySelector.setDefault(object: java.net.ProxySelector() {
+            override fun select(uri: java.net.URI) = listOf(java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", port)))
+            override fun connectFailed(uri: java.net.URI, sa: java.net.SocketAddress, ioe: java.io.IOException) = Unit
+        })
+        try {
         val harness = Harness(app, this)
         harness.install()
-        kotlinx.coroutines.withTimeout(510000) {
+        kotlinx.coroutines.withTimeout(1300000) {
             while (harness.progress.isNotBlank()) kotlinx.coroutines.delay(100)
         }
-        println(harness.logs.joinToString("\n"))
-        assertTrue(harness.logs.toString(), harness.available && harness.active)
+        assertTrue(harness.problem + harness.logs.takeLast(16), harness.available && harness.active)
         assertFalse(staging.exists())
         val installed = root.resolve("current")
         assertTrue(installed.isDirectDirectoryIn(root))
@@ -35,60 +41,66 @@ class DeviceAgentTest {
         } finally {
             java.nio.file.Files.delete(link.toPath())
         }
-        assertTrue(harness.logs.toString(), harness.logs.any { "turn/end completed" in it })
-        if (harness.supported) {
-            assertFalse(harness.logs.any { "npm-cli.js" in it })
-            assertTrue(harness.logs.any { "runtime/base.zip" in it })
-            assertEquals(1, harness.logs.count { "runtime/engine-" in it })
-            assertTrue(harness.logs.contains("DSH CLI · ${harness.version}"))
-            assertNotEquals(harness.logs.toString(), RuntimeMode.Embedded, harness.mode)
-            assertTrue(harness.logs.toString(), harness.logs.any { "stdout │ dsh: writing ready" in it })
-            assertTrue(harness.logs.any { "stderr │ dsh " in it })
-            assertTrue(harness.logs.contains("[exit 0]"))
-            assertFalse(harness.logs.any { "小舟靠岸" in it || "DSH/1" in it })
-        }
+        assertTrue(harness.logs.any { "added " in it && "packages" in it })
+        assertTrue(harness.logs.any { it == harness.version })
+        assertTrue(harness.logs.none { "turn/end" in it })
+        assertFalse(installed.resolve("rootfs/opt/cache").exists())
+        assertEquals(engineMB(installed.resolve("rootfs/$linuxPackage").installedBytes()), harness.installSize)
+        android.util.Log.i("NovelEngineCheck", "${harness.version} ${harness.installSize} ${harness.logs.takeLast(10)}")
         val restored = Harness(app, this)
         restored.restore()
-        assertTrue(restored.active)
-        assertEquals(harness.mode, restored.mode)
-        restored.verify(true)
         kotlinx.coroutines.withTimeout(60000) {
             while (restored.progress.isNotBlank()) kotlinx.coroutines.delay(100)
         }
         assertTrue(restored.logs.toString(), restored.problem.isEmpty() && restored.active)
-        assertTrue(restored.logs.any { "tool/call read_chapter" in it })
-        assertFalse(installed.listFiles()!!.any { it.name.startsWith("turn-") })
+        assertEquals(harness.version, restored.version)
+        assertEquals(harness.installSize, restored.installSize)
+        run {
+            val other = Chapter(title = "第二章", body = "后文原稿")
+            var book = Book(chapters = listOf(Chapter(title = "第一章"), other))
+            val desk = AgentDesk(book, { book }, {}, {}, { next, _ -> book = next }) { error("unexpected delegate") }
+            val input = JSONObject(book.agentInput(Route(model = "test"), "", "给第二章添加一个章节名"))
+                .put("remote", org.json.JSONArray(agentDefinitionsFor(DraftAccess.Ask)))
+            var round = 0
+            var approvals = 0
+            fun call(name: String, args: String): String {
+                val function = JSONObject().put("name", name).put("arguments", args)
+                return """{"choices":[{"message":{"tool_calls":[{"id":"call$round","type":"function","function":$function}]},"finish_reason":"tool_calls"}]}"""
+            }
+            restored.turn(input.toString(), {}, mcp = { raw ->
+                val tool = JSONObject(raw)
+                desk.invoke(tool.getString("name"), tool.getJSONObject("args")) { approvals++; true }
+            }) { request ->
+                assertFalse(other.body in request)
+                when (++round) {
+                    1 -> {
+                        assertTrue("mcp_write_profile" in request && "mcp_write_catalog" in request)
+                        call("mcp_read_book", """{"target":"目录"}""")
+                    }
+                    2 -> {
+                        assertTrue(other.id in request)
+                        call("mcp_write_catalog", """{"mode":"改名","chapter":2,"id":"${other.id}","title":"第二章 夜渡"}""")
+                    }
+                    3 -> call("mcp_write_profile", """{"title":"渡江","blurb":"过江寻人。","cover":"月下归雁"}""")
+                    4 -> """{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"""
+                    else -> error("too many calls")
+                }
+            }
+            assertEquals(2, approvals)
+            assertEquals("第二章 夜渡", book.chapters[1].title)
+            assertEquals("渡江", book.title)
+            assertEquals("过江寻人。", book.blurb)
+            assertEquals("月下归雁", book.coverLabel())
+            assertTrue(restored.active)
+        }
+        assertTrue(restored.logs.any { "turn/end completed" in it })
+        val work = installed.resolve("rootfs/root")
+        assertFalse(work.listFiles()!!.any { it.name.startsWith("turn-") })
         val prefs = Extensions(skills = listOf(SkillDoc("观察", "检查", "找出叙事视角", true)))
         Vault(app, extensions = true).store(prefs.encode())
         assertEquals(prefs, readExtensions(app))
         android.util.Log.i("NovelEngineCheck", harness.logs.joinToString(" | "))
+        } finally { java.net.ProxySelector.setDefault(original) }
         Unit
-    }
-
-    @Test
-    fun readChapterAndContinue() = runBlocking {
-        val app = InstrumentationRegistry.getInstrumentation().targetContext
-        val source = app.assets.open("agent.js").bufferedReader().use { it.readText() }
-        val sample = Book(title = "雨夜", chapters = listOf(Chapter(title = "序", body = "桥头的灯亮了。")))
-        val steps = mutableListOf<String>()
-        var calls = 0
-        val reply =
-            runDsh(source, sample.agentInput(Route(model = "test"), "", "续写"), { steps.add(it) }) { body ->
-                val request = JSONObject(body)
-                assertEquals(8, request.getJSONArray("tools").length())
-                if (++calls == 1) {
-                    """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"type":"function","id":"r1","function":{"name":"read_chapter","arguments":"{}"}}]}}]}"""
-                } else {
-                    val history = request.getJSONArray("messages")
-                    val last = history.getJSONObject(history.length() - 1)
-                    assertEquals("tool", last.getString("role"))
-                    assertTrue(last.getString("content").contains("桥头的灯亮了。"))
-                    """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"有人撑伞走了过来。"}}]}"""
-                }
-            }
-        assertEquals(listOf("查阅第 1 章"), steps)
-        assertEquals(2, calls)
-        assertEquals("有人撑伞走了过来。", reply)
-        assertEquals("桥头的灯亮了。", sample.chapter.body)
     }
 }

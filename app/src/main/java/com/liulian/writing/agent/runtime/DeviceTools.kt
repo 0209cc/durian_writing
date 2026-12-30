@@ -289,7 +289,7 @@ internal class DeviceTools(
                                 !allow(
                                     "添加技能 · ${doc.name}",
                                     "${doc.description}\n\n${doc.body}",
-                                    "保存到本机的 Skill 与 MCP，默认关闭，审阅并启用后下轮可用。",
+                                    "保存后默认关闭",
                                 )
                             )
                                 return@withContext denied
@@ -302,18 +302,18 @@ internal class DeviceTools(
                             terminalArgs(command)
                             val text = args.getString("text")
                             require(text.length <= 16000)
-                            if (!allow("终端 · $command", text, "仅处理下方标准输入，结果将返回模型。不运行脚本，不读取设备文件。"))
+                            if (!allow("终端 · $command", text, "仅处理以下文本，结果发给模型"))
                                 return@withContext denied
                             writingCommand(app.cacheDir, command, text)
                         }
                         "mcp_read_web" -> {
                             val url = articleAddress(args.getString("url"))
-                            if (!allow("读取网页 · ${url.host}", url.toString(), "此地址会发送给目标网站，网页文本将返回模型。请检查网址中是否含有私密信息。"))
+                            if (!allow("读取网页 · ${url.host}", url.toString(), "网址发给网站，网页文本发给模型"))
                                 return@withContext denied
                             article(url)
                         }
                         "mcp_install_apk" -> {
-                            if (!allow("选择本地 APK", "请仅选择来源可信的安装包。", "由你选择文件并在系统界面中再次确认，模型不会收到该文件或路径。", true))
+                            if (!allow("选择本地 APK", "仅安装可信来源的 APK", "安装需系统确认", true))
                                 return@withContext denied
                             "已交由 Android 处理安装请求，不能判断是否安装成功。"
                         }

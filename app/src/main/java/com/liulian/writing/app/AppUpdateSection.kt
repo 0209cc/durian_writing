@@ -51,14 +51,14 @@ internal fun AppUpdateSection(latest: suspend () -> ReleaseInfo = ::checkRelease
             try {
                 withContext(Dispatchers.IO) { verifyUpdatePackage(context, apk, cachedBuild) }
                 openUpdateInstaller(context, apk)
-                message = "请在系统安装界面确认。如已取消，可再次安装。"
+                message = "请在系统界面确认安装。"
             } catch (e: CancellationException) {
                 throw e
             } catch (_: IllegalArgumentException) {
                 cachedName = ""
                 message = "安装包已失效，请重新下载。"
             } catch (_: Exception) {
-                message = "无法打开安装界面，请检查系统安装权限后重试。"
+                message = "无法安装，请检查安装权限。"
             } finally {
                 verifying = false
             }
@@ -66,13 +66,13 @@ internal fun AppUpdateSection(latest: suspend () -> ReleaseInfo = ::checkRelease
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)) install()
-        else message = "尚未允许安装此来源的应用。安装包已保留，可稍后重试。"
+        else message = "未获安装权限，已保留安装包。"
     }
     fun requestInstall() {
         try {
             if (context.packageManager.canRequestPackageInstalls()) install()
             else {
-                message = "请允许榴莲写作安装应用，返回后由系统确认安装。"
+                message = "请允许榴莲写作安装应用。"
                 permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
             }
         } catch (_: Exception) {
@@ -91,14 +91,14 @@ internal fun AppUpdateSection(latest: suspend () -> ReleaseInfo = ::checkRelease
                 val apk = downloadUpdate(context, update) { label, count, total -> flow.value = Transfer(label, count, total) }
                 cachedName = apk.name
                 cachedBuild = update.build
-                message = "构建 $cachedBuild 已通过校验。请继续安装并在系统界面确认。"
+                message = "构建 $cachedBuild 已通过校验。"
             } catch (e: CancellationException) {
                 message = "已取消下载。"
                 throw e
             } catch (_: IOException) {
                 message = "下载失败，请检查网络和可用空间后重试。"
             } catch (_: Exception) {
-                message = "安装包校验失败，请确认安装来源与当前版本一致，或查看发布页。"
+                message = "安装包校验失败，请核对安装来源或查看发布页。"
             } finally {
                 download = null
             }
@@ -132,10 +132,7 @@ internal fun AppUpdateSection(latest: suspend () -> ReleaseInfo = ::checkRelease
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("应用更新", style = MaterialTheme.typography.titleMedium)
-            Text("来自 GitHub Releases", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text("应用更新", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         LineButton({ check() }, enabled = !busy) {
             Icon(InkIcon.RefreshCw, null, Modifier.size(16.dp))
             Text(if (checking) "检查中…" else "检查更新", Modifier.padding(start = 6.dp))
@@ -170,7 +167,7 @@ internal fun AppUpdateSection(latest: suspend () -> ReleaseInfo = ::checkRelease
             title = { Text("下载构建 ${update.build}？") },
             text = {
                 val size = update.size?.let { "（${Formatter.formatShortFileSize(context, it)}）" }.orEmpty()
-                Text("将下载完整安装包$size。优先使用 gh-proxy.com、ghfast.top，失败后直连 GitHub。下载完成并通过校验后，需在系统界面确认安装。")
+                Text("完整安装包$size 优先从 gh-proxy.com、ghfast.top 下载，失败后直连 GitHub。校验后需确认安装。")
             },
             dismissButton = { TextButton({ confirm = false }) { Text("暂不更新") } },
             confirmButton = { TextButton({ startDownload(update) }) { Text("确认下载") } },

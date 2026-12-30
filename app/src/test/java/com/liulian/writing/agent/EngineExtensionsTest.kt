@@ -21,27 +21,10 @@ class EngineExtensionsTest {
             true,
         )
 
-    @Test
-    fun installationFallsBackOnlyOnFailure() = runBlocking {
-        val failures = mutableListOf<RuntimeMode>()
-        try {
-            selectRuntime(true, { if (it != RuntimeMode.Embedded) throw IOException() }) { mode, _ -> failures += mode }
-            fail("不能把 QuickJS 作为官方 CLI 安装成功")
-        } catch (_: IOException) {}
-        assertEquals(listOf(RuntimeMode.Node, RuntimeMode.Interpreter), failures)
-        assertEquals(
-            RuntimeMode.Interpreter,
-            selectRuntime(true, { if (it == RuntimeMode.Node) error("restricted") }) { _, _ -> },
-        )
-        assertEquals(RuntimeMode.Embedded, selectRuntime(false, {}) { _, _ -> fail() })
-        try {
-            selectRuntime(true, { throw CancellationException() }) { _, _ -> fail() }
-            fail()
-        } catch (_: CancellationException) {}
-        try {
-            selectRuntime(true, { throw IOException() }) { _, _ -> }
-            fail()
-        } catch (_: IOException) {}
+    @Test fun installOutputDoesNotExposeProxy() {
+        assertEquals("added 666 packages in 2m", installOutput("added 666 packages in 2m"))
+        assertFalse(installOutput("npm http fetch GET https://test:secret@proxy/path").contains("secret"))
+        assertFalse(installOutput("npm error request failed sk-key").contains("sk-key"))
     }
 
     @Test

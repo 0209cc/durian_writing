@@ -1,27 +1,22 @@
 package com.liulian.writing
 
 import org.json.JSONObject
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
 
 class RuntimeLogTest {
-    @Test fun appAndProcessShareOneBoundedTimeline() {
-        val console = EngineConsole { 8234L }
-        console.appendApp("startup")
-        console.append(cliLogLine("dsh: #2 step/start", false))
-        assertEquals(listOf("[mono=8234ms] [dsh-app] startup", "stdout │ dsh: #2 step/start"), console.rows)
-        repeat(301) { console.appendApp("test $it") }
-        assertEquals(300, console.rows.size)
-        assertTrue(console.rows.first().endsWith("test 1"))
-        assertTrue(console.rows.last().endsWith("test 300"))
+    @Test fun npmDiagnosticsRetainMirrorButHideProxyAndQuery() {
+        val line = "npm http fetch GET https://registry.npmmirror.com/@deepseek-ai%2fdsh"
+        assertEquals(line, installOutput("$line?token=private"))
+        assertFalse(installOutput("npm http fetch GET https://registry.npmmirror.com.private/test").contains("private"))
+        assertEquals("Node.js stderr · getaddrinfo EBUSY", installOutput("npm error getaddrinfo EBUSY private"))
     }
-
-    @Test fun noCustomAddressOrKeyInListing() {
-        assertEquals("model listing from https://api.deepseek.com/models loaded 2 model(s)",
-            modelListingLine("https://api.deepseek.com/models".toHttpUrl(), 2))
-        for (url in listOf("https://api.deepseek.com/models?token=secret", "https://secret.example/models"))
-            assertEquals("model listing from [custom endpoint] failed", modelListingLine(url.toHttpUrl(), null))
+    @Test fun consoleStartsEmptyAndOnlyKeepsRecentOutput() {
+        val console = EngineConsole()
+        assertTrue(console.rows.isEmpty())
+        repeat(301) { console.append("line $it") }
+        assertEquals(300, console.rows.size)
+        assertEquals("line 1", console.rows.first())
     }
 
     @Test
@@ -53,7 +48,6 @@ class RuntimeLogTest {
     fun eventsKeepSequenceAndSourceButNeverArbitraryDetails() {
         val event = """{"seq":9,"type":"tool/call","detail":"read_chapter","args":"正文"}"""
         assertEquals("Node.js stdout · event #9 tool/call read_chapter", stdout("event", event))
-        assertEquals("QuickJS · event #9 tool/call read_chapter", quickJsEventLine(event))
         assertEquals("#9 tool/call", sessionLine(event.replace("read_chapter", "sk-secret")))
         assertEquals("#9 tool/call MCP", sessionLine(event.replace("read_chapter", "mcp_0_0_private")))
         assertEquals("#9", sessionLine(event.replace("tool/call", "private/session")))

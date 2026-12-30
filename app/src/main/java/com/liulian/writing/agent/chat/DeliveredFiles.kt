@@ -165,11 +165,11 @@ private fun DeliverySheet(file: ChatFile, close: () -> Unit, preview: () -> Unit
             Spacer(Modifier.height(4.dp))
             DeliveryDetails(file)
             val source = when {
-                !file.canSave -> "备份不含原件，仅可查看附件信息或已有摘录。"
-                file.kind == "inline" -> "文件随对话保存在应用内，可另存到手机。"
-                else -> "打开或分享会提供原件副本，可能包含隐私信息。"
+                !file.canSave -> "备份不含原件"
+                file.kind == "inline" -> null
+                else -> "打开或分享会传出原件副本，可能含隐私信息"
             }
-            Text(source, Modifier.padding(top = 6.dp), color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            if (source != null) Text(source, Modifier.padding(top = 6.dp), color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             copied?.let { Text(it.toString(), color = c.onSurfaceVariant, fontFamily = CodeFont, style = MaterialTheme.typography.bodySmall) }
             if (busy) InkProgress(Modifier.fillMaxWidth().padding(top = 8.dp))
             error?.let { Text(it, color = c.error, style = MaterialTheme.typography.bodyMedium) }
@@ -179,11 +179,11 @@ private fun DeliverySheet(file: ChatFile, close: () -> Unit, preview: () -> Unit
             ) {
                 Column {
                     if (file.canSave) {
-                        DeliveryOption(openFile, "打开", !busy, "用默认应用打开") { useFile(DeliveryAction.Open) }
+                        DeliveryOption(openFile, "打开", !busy) { useFile(DeliveryAction.Open) }
                         DeliveryOption(InkIcon.LayoutGrid, "用其他应用打开", !busy) { useFile(DeliveryAction.Choose) }
                         DeliveryOption(InkIcon.Upload, "分享", !busy) { useFile(DeliveryAction.Share) }
                         DeliveryOption(InkIcon.Download, "另存为", !busy) { close(); download() }
-                        DeliveryOption(InkIcon.Copy, "复制内容 URI", !busy, "临时地址，跨应用传送请用分享") { useFile(DeliveryAction.Copy) }
+                        DeliveryOption(InkIcon.Copy, "复制临时内容 URI", !busy) { useFile(DeliveryAction.Copy) }
                     } else {
                         DeliveryOption(InkIcon.Eye, "查看附件", true) { close(); preview() }
                     }
@@ -194,7 +194,7 @@ private fun DeliverySheet(file: ChatFile, close: () -> Unit, preview: () -> Unit
 }
 
 @Composable
-private fun DeliveryOption(icon: ImageVector, label: String, enabled: Boolean, note: String? = null, click: () -> Unit) {
+private fun DeliveryOption(icon: ImageVector, label: String, enabled: Boolean, click: () -> Unit) {
     val c = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = enabled, role = Role.Button, onClick = click)
@@ -202,10 +202,7 @@ private fun DeliveryOption(icon: ImageVector, label: String, enabled: Boolean, n
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Icon(icon, null, Modifier.size(21.dp), c.onSurfaceVariant)
-        Column {
-            Text(label, color = if (enabled) c.onSurface else c.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
-            if (note != null) Text(note, color = c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        }
+        Text(label, color = if (enabled) c.onSurface else c.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
     }
 }
 

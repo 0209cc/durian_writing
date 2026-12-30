@@ -68,11 +68,6 @@ private fun LayoutRules(input: WritingInput, change: (WritingInput) -> Unit, clo
                 change(input.copy(eraseRule = it))
             }
         }
-        Text(
-            "设置自动保存。空行规则用于回车和本章排版，不会自动改写已有正文。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         InkButton(close, Modifier.fillMaxWidth()) { Text("完成") }
     }
 }

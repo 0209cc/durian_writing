@@ -24,6 +24,81 @@ class BookEditToolsTest {
     private fun edit(mode: String, text: String) = JSONObject().put("mode", mode).put("text", text)
     private fun material(kind: String, text: String) = JSONObject().put("kind", kind).put("text", text)
 
+    @Test fun catalogUsesLivePositionsAndKeepsTheEditorOnTheSameDraft() = runBlocking {
+        val later = Chapter(title = "第二章", body = "不可见原稿", summary = "不可见摘要")
+        book = base.copy(chapters = listOf(chapter, later))
+        val desk = desk()
+        val page = JSONObject().put("target", "目录").put("limit", 1)
+        val first = desk.call("mcp_read_book", page).getJSONObject("result")
+        val second = desk.call("mcp_read_book", page.put("offset", first.getInt("next"))).getJSONObject("result")
+        val item = second.getJSONArray("items").getJSONObject(0)
+        assertEquals(2, item.getInt("chapter"))
+        assertEquals(later.id, item.getString("id"))
+        assertFalse("不可见" in second.toString())
+        val move = JSONObject().put("mode", "移动").put("chapter", 2).put("id", later.id).put("position", 1)
+        assertTrue(desk.call("mcp_write_catalog", move).has("result"))
+        assertTrue(desk.call("mcp_write_catalog", move).has("error"))
+        val add = JSONObject().put("mode", "新增").put("title", "序章").put("position", 1)
+        assertTrue(desk.call("mcp_write_catalog", add).has("result"))
+        val append = JSONObject().put("mode", "新增").put("title", "尾声")
+        assertTrue(desk.call("mcp_write_catalog", append).has("result"))
+        assertTrue(desk.call("mcp_write_catalog", append).has("error"))
+        assertEquals(3, desk.read("目录").getInt("current"))
+        assertEquals(listOf("序章", "第二章", "第一章", "尾声"), book.chapters.map { it.title })
+        assertEquals(chapter, book.chapter)
+        assertEquals(later, book.chapters[1])
+        assertTrue(book.chapters.first().body.isEmpty() && book.chapters.last().body.isEmpty())
+        assertEquals(3, receipts.size)
+    }
+
+    @Test fun invalidLockedDeniedAndStaleCatalogEditsDoNotWrite() = runBlocking {
+        val later = Chapter(title = "第二章")
+        book = base.copy(chapters = listOf(chapter, later))
+        val rename = JSONObject().put("mode", "改名").put("chapter", 2).put("id", later.id).put("title", "第二章 风起")
+        val desk = desk(DraftAccess.Ask)
+        for ((field, bad) in listOf("chapter" to 1, "chapter" to 2.5, "id" to chapter.id, "title" to "第二章" + "风".repeat(117),
+                "title" to "多\n行", "text" to "不能改正文")) {
+            assertTrue(desk.call("mcp_write_catalog", JSONObject(rename.toString()).put(field, bad)).has("error"))
+        }
+        assertTrue(this@BookEditToolsTest.desk(DraftAccess.Read).call("mcp_write_catalog", rename).has("error"))
+        assertTrue(JSONObject(desk.invoke("mcp_write_catalog", rename) { false }).has("error"))
+        assertTrue(desk.call("mcp_write_catalog", rename).has("error"))
+        val stale = this@BookEditToolsTest.desk()
+        book = book.copy(chapters = listOf(chapter, later.copy(title = "第二章 手工改名")))
+        assertTrue(stale.call("mcp_write_catalog", rename).has("error"))
+        book = book.copy(chapters = listOf(chapter, later.copy(finalized = true)))
+        assertTrue(this@BookEditToolsTest.desk().call("mcp_write_catalog", rename).has("error"))
+        assertTrue(receipts.isEmpty())
+    }
+
+    @Test fun profileIsAtomicAndOnlyExposesTheCoverLabel() = runBlocking {
+        book = base.copy(coverImage = "原图数据")
+        val desk = desk()
+        val profile = desk.read("作品信息")
+        assertEquals("自选图片", profile.getString("cover"))
+        assertFalse("原图数据" in profile.toString())
+        val edit = JSONObject().put("title", "江上灯").put("blurb", "一夜渡江。")
+        for ((field, bad) in listOf("cover" to "无此样式", "image" to "https://example.org/a.jpg", "image" to "旧图.jpg",
+                "title" to "长".repeat(51), "blurb" to "风".repeat(1001), "coverImage" to "自带数据")) {
+            assertTrue(desk.call("mcp_write_profile", JSONObject(edit.toString()).put(field, bad)).has("error"))
+        }
+        assertTrue(this@BookEditToolsTest.desk(DraftAccess.Read).call("mcp_write_profile", edit).has("error"))
+        assertTrue(receipts.isEmpty())
+        edit.put("cover", "竹影疏窗")
+        assertTrue(desk.call("mcp_write_profile", edit).has("result"))
+        val saved = decodeLibrary(Library(listOf(book)).encode()).book
+        assertEquals("江上灯", saved.title)
+        assertEquals("一夜渡江。", saved.blurb)
+        assertEquals(2, saved.cover)
+        assertEquals("", saved.coverImage)
+        assertEquals("竹影疏窗", desk.read("作品信息").getString("cover"))
+        assertTrue(desk.call("mcp_write_profile", JSONObject().put("blurb", "")).has("result"))
+        assertEquals(saved.copy(blurb = ""), book)
+        book = book.copy(coverImage = "作者刚换的图片")
+        assertTrue(desk.call("mcp_write_profile", edit).has("error"))
+        assertEquals(2, receipts.size)
+    }
+
     @Test fun readsLiveDraftAndChainsWritesWithSeparateBackups() = runBlocking {
         val desk = desk()
         val patch = edit("局部替换", "雾散。").put("oldText", "雾涌。")

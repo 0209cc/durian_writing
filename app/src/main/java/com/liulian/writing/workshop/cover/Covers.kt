@@ -155,7 +155,7 @@ internal fun CoverImage(
         }
     }
 
-private val bindingNames = listOf("江山晓色", "月下归雁", "竹影疏窗", "寒梅映雪")
+internal val bindingNames = listOf("江山晓色", "月下归雁", "竹影疏窗", "寒梅映雪")
 private val coverShape = RoundedCornerShape(11.dp)
 
 @Composable
@@ -530,7 +530,7 @@ fun BookSheet(target: Book, folders: List<String>, busy: Boolean, dismiss: () ->
                     }
                 }
                 if (imageError)
-                    Text("图片无法读取，请选择 24 MB 以内的其他图片。", color = c.error, style = MaterialTheme.typography.bodySmall)
+                    Text("读取失败，请换用 24 MB 以内的图片。", color = c.error, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(18.dp))
                 // 编辑旧数据时不能在打开或保存时擅自截短内容
                 PaperField(
@@ -539,7 +539,6 @@ fun BookSheet(target: Book, folders: List<String>, busy: Boolean, dismiss: () ->
                     Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text("书名") },
-                    placeholder = { Text("请输入书名") },
                     suffix = { Text("${title.glyphCount()}/50", style = MaterialTheme.typography.bodySmall) },
                 )
                 Spacer(Modifier.height(10.dp))

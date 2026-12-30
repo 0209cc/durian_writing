@@ -162,7 +162,7 @@ internal fun EditorFind(
                 FindField(replacement, "替换为（空则删）", "替换为", Modifier.weight(1f), false, { move(1) }) { replacement = it }
         }
         if (!locked && tooLarge)
-            Text("替换后正文过长，请缩短内容或逐处替换。", color = c.error, style = MaterialTheme.typography.bodySmall)
+            Text("替换后超长，请缩短或逐处替换", color = c.error, style = MaterialTheme.typography.bodySmall)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).horizontalScroll(rememberScrollState()),
@@ -224,7 +224,7 @@ internal fun EditorFind(
         InkAlert(
             onDismissRequest = { confirm = false },
             title = { Text(if (replacement.isEmpty()) "删除全部匹配文字？" else "替换本章全部匹配文字？") },
-            text = { Text("共 ${hits.size} 处。可在正文工具栏撤销此次操作。") },
+            text = { Text("共 ${hits.size} 处，可撤销。") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -292,7 +292,7 @@ private fun WholeBookFind(
                             when {
                                 query.isEmpty() -> "输入要查找的文字"
                                 results == null -> "正在查找…"
-                                hits.isEmpty() -> "全书正文中没有找到匹配文字"
+                                hits.isEmpty() -> "全书无匹配文字"
                                 else -> "${hits.size} 章 · ${hits.sumOf { it.count.toLong() }} 处"
                             }
                         Text(
@@ -321,7 +321,7 @@ private fun WholeBookFind(
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     when {
-                        large -> "替换后正文过长，请缩短内容或少选几章"
+                        large -> "替换后超长，请缩短或少选几章"
                         hits.isNotEmpty() && selectable.isEmpty() -> "定稿章节仅供查阅"
                         else -> "已选 ${chosen.size} 章 · $count 处"
                     },
@@ -345,7 +345,7 @@ private fun WholeBookFind(
         InkAlert(
             onDismissRequest = { if (!busy) confirm = false },
             title = { Text(if (replacement.isEmpty()) "删除已选章节的匹配文字？" else "替换已选章节的匹配文字？") },
-            text = { Text("共 ${chosen.size} 章、$count 处。每章都会保存替换前的版本。切换章节前，可通过撤销恢复整批修改。") },
+            text = { Text("共 ${chosen.size} 章、$count 处。保留各章原版，切章前可整批撤销。") },
             confirmButton = {
                 TextButton(
                     enabled = enabled,

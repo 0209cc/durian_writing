@@ -66,7 +66,7 @@ internal fun SourceImportPanel(catalog: SourceCatalog, finish: (SourceBatch) -> 
         hint = ""
         try {
             catalog.address = sourceAddress(raw).toString()
-            hint = "已识别二维码，请核对地址后点「网络导入」"
+            hint = "已扫码，请核对地址后导入"
         } catch (_: StudyError) {
             catalog.warning = "二维码中没有有效的 HTTPS 书源地址或 JSON"
         }
@@ -97,7 +97,7 @@ internal fun SourceImportPanel(catalog: SourceCatalog, finish: (SourceBatch) -> 
                         context.checkSelfPermission(android.Manifest.permission.CAMERA) !=
                             PackageManager.PERMISSION_GRANTED
                     )
-                        catalog.warning = "未获得相机权限，仍可从图片识别二维码"
+                        catalog.warning = "无相机权限，可从图片识别"
                 }
         }
     if (!idle) {
@@ -177,7 +177,7 @@ internal fun SourceImportPanel(catalog: SourceCatalog, finish: (SourceBatch) -> 
                     catalog.warning = ""
                     hint = ""
                     if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
-                        catalog.warning = "未检测到相机，请从图片识别二维码"
+                        catalog.warning = "未检测到相机，请从图片识别"
                     else
                         scan.launch(
                             ScanOptions()
@@ -199,7 +199,7 @@ internal fun SourceImportPanel(catalog: SourceCatalog, finish: (SourceBatch) -> 
         }
         FormRule()
         section("文件与文本")
-        Secondary("支持 UTF-8 JSON，文件和网络导入上限均为 50 MB。")
+        Secondary("UTF-8 JSON · 文件和网络导入限 50 MB")
         LineButton({ file.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), idle) {
             Icon(InkIcon.FolderOpen, null, Modifier.size(17.dp))
             Text("选择文件", Modifier.padding(start = 8.dp))
@@ -228,7 +228,7 @@ internal fun SourceImportPanel(catalog: SourceCatalog, finish: (SourceBatch) -> 
             Text("导入文本")
         }
         Text(
-            "仅导入兼容的静态规则，不执行脚本。重复地址保留本机设置。",
+            "仅导入静态规则，不执行脚本。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

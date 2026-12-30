@@ -324,6 +324,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
             notify("请等待环境安装完成")
             return false
         }
+        if (!harness.requireEnabled()) return false
         val http = ModelClient(model, modelTransport, parent.chat.id)
         var child =
             thread.copy(
@@ -501,6 +502,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
     private fun launchTurn(snapshot: Book, submitted: Book, prompt: String, review: ReviewTask? = null, resume: Message? = null,
         media: MediaTurn = MediaTurn(emptyList())) {
         val model = route
+        if (!harness.requireEnabled()) return
         val options = workspace.options(snapshot.id)
         val prefs = if (options.instructions.isBlank()) library.style else
             "本书要求：${options.instructions}\n通用偏好：${library.style}"
@@ -638,6 +640,10 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                     shelfReceipt = receipt
                                 },
                                 options.access,
+                                attachmentCover = { file ->
+                                    require(resume == null) { "续答不使用草稿中的新附件。" }
+                                    withContext(Dispatchers.IO) { app.attachmentCover(file) }
+                                },
                             ) { child ->
                                 progress("委派 · ${child.name}")
                                 val body = JSONObject(child.followUpInput(model))

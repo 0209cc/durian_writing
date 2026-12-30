@@ -15,7 +15,7 @@ internal fun StudioMessageResult(vm: Notebook, book: Book, message: Message, ope
     val file = message.studioFile(studio) ?: return
     val preview = remember(file, studio) { message.studioPreview(studio) }
     if (preview == null) {
-        Secondary("预览数据不可用，可以请智能体重新生成。")
+        Secondary("预览不可用，请重新生成。")
         return
     }
     val owner = book.id
@@ -47,5 +47,5 @@ internal fun StudioMessageResult(vm: Notebook, book: Book, message: Message, ope
         }
     }
     if (saving) Secondary("正在存入图册…")
-    if (failure) Text("保存新图失败，请检查存储空间后重试。", color = MaterialTheme.colorScheme.error)
+    if (failure) Text("保存失败，请检查存储空间。", color = MaterialTheme.colorScheme.error)
 }

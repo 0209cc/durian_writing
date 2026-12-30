@@ -186,7 +186,7 @@ internal fun Materials(
                             Icon(InkIcon.Lightbulb, null, tint = c.tertiary)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("灵感便签", style = MaterialTheme.typography.titleMedium)
-                                Text("${book.chapter.title} · 与悬浮便签同步", style = MaterialTheme.typography.bodySmall,
+                                Text(book.chapter.title, style = MaterialTheme.typography.bodySmall,
                                     color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Icon(InkIcon.SquarePen, null, Modifier.size(20.dp), tint = c.primary)
@@ -211,7 +211,7 @@ internal fun Materials(
                 if (entries.isEmpty())
                     item {
                         Text(
-                            if (query.isNotBlank() || filter != 0) "没有匹配的素材" else "还没有素材，点下方「添加素材」开始收集。",
+                            if (query.isNotBlank() || filter != 0) "无匹配素材" else "暂无素材",
                             Modifier.padding(horizontal = 20.dp, vertical = 32.dp),
                             style = MaterialTheme.typography.bodyMedium,
                             color = c.onSurfaceVariant,
@@ -305,25 +305,25 @@ internal fun Materials(
         "add" ->
             PaperSheet("添加到《${book.title}》", close) {
                 ToolGrid(columns = 3) {
-                    tile(InkIcon.Lightbulb, "独立便签", "新建独立便签，不发送给模型") {
+                    tile(InkIcon.Lightbulb, "独立便签", "不发给模型") {
                         val note = LooseMemo()
                         vm.edit(book.copy(memos = listOf(note) + book.memos))
                         filter = 0
                         query = ""
                         showMemo(note.id, false)
                     }
-                    tile(InkIcon.SquarePen, "新建文字素材", "从本章开始供写作助手检索") {
+                    tile(InkIcon.SquarePen, "新建文字素材", "本章起可供 AI 检索") {
                         panel = "new"
                     }
                     tile(InkIcon.FolderOpen, "知识库") { panel = "knowledge" }
                     tile(InkIcon.NotebookText, "作品设定") { panel = "setting" }
-                    tile(InkIcon.Image, "导入图片", "只保存压缩预览，不发送给模型") {
+                    tile(InkIcon.Image, "导入图片", "仅存预览，不发给模型") {
                         if (!importing) {
                             close()
                             photo.launch(arrayOf("image/*"))
                         }
                     }
-                    tile(InkIcon.FileInput, "导入参考小说", "预览后选择「只加入知识库」") {
+                    tile(InkIcon.FileInput, "导入参考小说", "选「只加入知识库」") {
                         close()
                         pick()
                     }

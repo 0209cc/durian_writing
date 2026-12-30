@@ -26,7 +26,7 @@ internal fun PreferenceToggle(icon: ImageVector, label: String, hint: String, se
         Icon(icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.titleSmall)
-            Secondary(hint)
+            if (hint.isNotBlank()) Secondary(hint)
         }
         Switch(selected, onCheckedChange = null)
     }
@@ -69,9 +69,9 @@ internal fun WorkspaceOptions(vm: Notebook, close: () -> Unit) {
             DraftAccess.entries.forEach { SettingChoice(it.label, it.hint, access == it) { access = it } }
         }
         FormRule()
-        PreferenceToggle(InkIcon.LibraryBig, "书架工具", "允许查询书架。移动与恢复作品仍须确认。", shelf) { shelf = it }
+        PreferenceToggle(InkIcon.LibraryBig, "书架工具", "移动、恢复作品需确认", shelf) { shelf = it }
         PaperField(note, { note = it.take(1000) }, Modifier.fillMaxWidth(), label = { Text("本书写作要求") },
-            placeholder = { Text("例如：沿用林舟的视角，不提前揭开身世。") }, minLines = 2, maxLines = 5)
+            minLines = 2, maxLines = 5)
         if (vm.busy) Secondary("请在当前任务结束后设置")
         InkButton({ if (access == DraftAccess.Full && initial.access != access) confirm = true else save() },
             Modifier.fillMaxWidth(), enabled = !vm.busy) { Text("应用到本书") }
@@ -80,7 +80,7 @@ internal fun WorkspaceOptions(vm: Notebook, close: () -> Unit) {
         onDismissRequest = { confirm = false },
         icon = { Icon(InkIcon.ShieldCheck, null) },
         title = { Text("允许完整修改？") },
-        text = { Text("本书智能体可在后台直接修改未定稿正文、章纲、便签与素材，也能调整全局外观、排版和环境音。正文有旧稿可恢复，其他项目可能被覆盖。仅在信任模型和资料时开启。联网与外部工具仍需确认。") },
+        text = { Text("允许后台改写未定稿正文、章纲、便签、素材和全局偏好。仅正文可恢复。联网和外部工具仍需确认。") },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
         confirmButton = { InkButton({ confirm = false; save() }) { Text("允许修改") } },
     )
@@ -89,19 +89,18 @@ internal fun WorkspaceOptions(vm: Notebook, close: () -> Unit) {
 @Composable
 internal fun PluginOptions(ws: WritingWorkspace, close: () -> Unit) {
     PaperSheet("内置插件", close) {
-        Secondary("在智能体对话中直接提出要求。分析在本机完成，命中片段会返回当前写作模型。")
-        PreferenceToggle(InkIcon.TextSearch, "用词复现", "试试：检查本章反复出现的短语，列出例句。", ws.repetition) { ws.plugins(it, ws.characters) }
+        Secondary("匹配片段会发给当前模型")
+        PreferenceToggle(InkIcon.TextSearch, "用词复现", "", ws.repetition) { ws.plugins(it, ws.characters) }
         FormRule()
-        PreferenceToggle(InkIcon.UsersRound, "人物出场索引", "试试：按章统计林舟和阿岚的名字出现了几次。", ws.characters) { ws.plugins(ws.repetition, it) }
-        Secondary("默认只统计到当前章。也可指定本章或已关联的章节。按原文字面匹配，不自动合并别名。更改在下一轮生效。")
+        PreferenceToggle(InkIcon.UsersRound, "人物出场索引", "", ws.characters) { ws.plugins(ws.repetition, it) }
         InkButton(close, Modifier.fillMaxWidth()) { Text("完成") }
     }
 }
 
 private enum class SearchProvider(val title: String, val hint: String) {
-    Wiki("中文维基百科", "查词条与典故，无需密钥。"),
-    SearXNG("SearXNG 网页搜索", "需要支持 JSON 的公网 HTTPS 接口。"),
-    DeepSeek(searchLabel(DEEPSEEK_SEARCH_URL), "查网页摘要与出处。需 API 密钥，可能产生费用。"),
+    Wiki("中文维基百科", "无需密钥"),
+    SearXNG("SearXNG 网页搜索", "需支持 JSON 的公网 HTTPS 接口"),
+    DeepSeek(searchLabel(DEEPSEEK_SEARCH_URL), "需搜索密钥，可能收费"),
 }
 
 @Composable
@@ -109,6 +108,7 @@ internal fun SearchOptions(ws: WritingWorkspace, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var enabled by remember { mutableStateOf(ws.search) }
     var provider by remember { mutableStateOf(SearchProvider.Wiki) }
+    var savedWithKey by remember { mutableStateOf<SearchProvider?>(null) }
     var address by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
     var deepSeekKey by remember { mutableStateOf("") }
@@ -131,14 +131,15 @@ internal fun SearchOptions(ws: WritingWorkspace, close: () -> Unit) {
                     SearchProvider.SearXNG
                 }
             }
+            savedWithKey = provider.takeIf { source.token.isNotEmpty() }
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { enabled = false; error = "无法读取本机配置，请重新选择服务并保存。" }
+        catch (_: Exception) { enabled = false; error = "读取失败，请重新选择服务" }
         loading = false
     }
     PaperSheet("联网搜索", { if (!saving) close() }) {
         if (loading || saving) InkProgress(Modifier.fillMaxWidth())
         else {
-            PreferenceToggle(InkIcon.Globe, "允许联网搜索", "下轮生效。每次搜索前确认网站与关键词。", enabled) { enabled = it }
+            PreferenceToggle(InkIcon.Globe, "允许联网搜索", "每次确认网站和关键词", enabled) { enabled = it }
             FormRule()
             Column(Modifier.selectableGroup()) {
                 SearchProvider.entries.forEach { option ->
@@ -158,20 +159,20 @@ internal fun SearchOptions(ws: WritingWorkspace, close: () -> Unit) {
                 PaperField(token, { token = it.take(4096) }, Modifier.fillMaxWidth(), label = { Text("Bearer 令牌（可选）") },
                     singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation())
-                if (!valid) Text("请填写有效的 SearXNG HTTPS 地址和令牌，地址不带查询参数。", color = MaterialTheme.colorScheme.error)
+                if (!valid) Text("请检查 HTTPS 地址和令牌，网址不能带查询参数。", color = MaterialTheme.colorScheme.error)
                 Secondary("修改地址会清空令牌。")
             } else if (provider == SearchProvider.DeepSeek) {
                 PaperField(deepSeekKey, { deepSeekKey = it }, Modifier.fillMaxWidth(),
                     label = { Text("DeepSeek 搜索 API 密钥") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation(), isError = !valid && deepSeekKey.isNotEmpty())
-                if (!valid && deepSeekKey.isNotEmpty()) Text("请检查密钥长度和字符，不要包含空格或换行。", color = MaterialTheme.colorScheme.error)
-                Secondary("请单独填写有搜索权限的密钥。仅用于 api.deepseek.com，不自动使用写作模型的密钥。")
+                if (!valid && deepSeekKey.isNotEmpty()) Text("请检查密钥长度，去掉空格和换行。", color = MaterialTheme.colorScheme.error)
+                Secondary("仅用于 api.deepseek.com")
             }
-            if (!enabled && !valid) Secondary("当前配置未填完整，保存时只关闭搜索，保留原配置。")
-            else Secondary("只在本机加密保存所选服务的配置。切换服务并保存会删除原凭据。")
+            if (!enabled && !valid) Secondary("仅关闭搜索，保留原配置。")
+            else if (savedWithKey != null && savedWithKey != provider) Secondary("保存后删除原凭据")
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-            Secondary("搜索结果会提供给当前模型。读取指定网址和外部 MCP 属于独立工具。")
+            Secondary("搜索结果发给当前模型，不影响网页读取和 MCP。")
             InkButton({
                 saving = true
                 scope.launch {

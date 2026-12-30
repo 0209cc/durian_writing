@@ -123,6 +123,7 @@ internal class AgentDesk(
     private val record: (AgentThread) -> Unit,
     private val write: (Book, String) -> Unit,
     private val access: DraftAccess = DraftAccess.Ask,
+    private val attachmentCover: suspend (ChatFile) -> String = { error("当前没有可用图片。") },
     private val delegate: suspend (AgentThread) -> String,
 ) {
     private var delegates = 0
@@ -134,16 +135,21 @@ internal class AgentDesk(
 
     // 保存后统计会更新时间，后台还可能补齐记忆；两者均不属于要覆盖的书稿。
     private fun Book.matchesDraft() =
-        current == expected.current && title == expected.title &&
+        current == expected.current && title == expected.title && blurb == expected.blurb &&
+            cover == expected.cover && coverImage == expected.coverImage &&
             chapter.copy(memory = expected.chapter.memory, modified = expected.chapter.modified) == expected.chapter &&
             notes == expected.notes && story == expected.story && cards == expected.cards && memos == expected.memos &&
-            chapters.size == expected.chapters.size && chapters.indices.all { chapters[it].id == expected.chapters[it].id }
+            chapters.size == expected.chapters.size && chapters.indices.all { i ->
+                val old = expected.chapters[i]
+                val live = chapters[i]
+                live.id == old.id && live.title == old.title && live.finalized == old.finalized
+            }
 
     suspend fun invoke(name: String, args: JSONObject, confirm: suspend (McpApproval) -> Boolean): String {
         fun error(text: String) = JSONObject().put("error", text).toString()
         fun ok(text: String) = JSONObject().put("result", text).toString()
-        suspend fun allow(title: String, text: String, hint: String): Boolean {
-            denied = !confirm(McpApproval("榴莲写作 · 智能体", title, text, hint))
+        suspend fun allow(title: String, text: String, hint: String, cover: CoverPreview? = null): Boolean {
+            denied = !confirm(McpApproval("榴莲写作 · 智能体", title, text, hint, cover = cover))
             currentCoroutineContext().ensureActive()
             return !denied
         }
@@ -160,7 +166,7 @@ internal class AgentDesk(
             val prompt = args.getString("prompt").trim()
             if (title.length !in 1..36 || title.any(Char::isISOControl) || prompt.length !in 1..6000 || delegates >= 3)
                 return error("委派超出限制")
-            if (!allow("委派 · $title", prompt, "仅发送以下任务给当前模型，会另计用量。子代理无法改动书稿。")) return refused
+            if (!allow("委派 · $title", prompt, "任务将发送给当前模型，另计用量")) return refused
             if (!current().sameChat(snapshot)) return stale
             delegates++
             val child = AgentThread(title, listOf(AgentLine(true, prompt)))
@@ -186,6 +192,8 @@ internal class AgentDesk(
             if (!before.matchesDraft()) return stale
             when (name) {
                 "mcp_write_book" -> before.prepareBookEdit(args, access)
+                "mcp_write_catalog" -> before.prepareCatalogEdit(args)
+                "mcp_write_profile" -> before.prepareProfileEdit(args, snapshot.chat.files, attachmentCover)
                 "mcp_write_material" -> before.prepareMaterialEdit(args, visible)
                 else -> return error("未授权的工具。")
             }
@@ -193,14 +201,25 @@ internal class AgentDesk(
             return error(e.message ?: "参数无效。")
         }
         if (edit.next == before) return error("内容没有变化。")
-        val key = listOf(edit.action, args.optString("id"), args.optString("title"), args.optString("oldText"), edit.text)
+        // 追加空白章后目录长度会变化，不能拿动态生成的插入位置做重试标识。
+        val key = if (name == "mcp_write_catalog" && args.optString("mode") == "新增")
+            listOf(edit.action, args.stringArg("title").trim().spacedHeading(), args.optString("position"))
+        else listOf(edit.action, args.optString("id"), args.optString("title"), args.optString("oldText"), edit.text)
         if (key in writes) return error("本轮已写入相同内容，请勿重复。")
-        val title = "${edit.action} · 《${before.title.take(60)}》 · ${edit.target.take(60)}"
-        val hint = if (edit.action.startsWith("保存") || edit.action.startsWith("修改"))
-            "将替换该项原有内容，请核对后确认。" else "将以下文字写入作品，确认后立即生效。"
-        if (access == DraftAccess.Ask && !allow(title, edit.text, hint)) return refused
+        val title = "${edit.action} · 《${before.title.coverLimit(60)}》 · ${edit.target.coverLimit(60)}"
+        val hint = when {
+            name == "mcp_write_catalog" -> "仅修改目录"
+            edit.action.startsWith("保存") || edit.action.startsWith("修改") -> "将替换原有内容"
+            else -> "确认后立即写入作品"
+        }
+        val preview = if (before.cover != edit.next.cover || before.coverImage != edit.next.coverImage)
+            CoverPreview(edit.next.cover, edit.next.coverImage, edit.next.title) else null
+        if (access == DraftAccess.Ask) {
+            if (current() != before) return stale // 图片解码期间作品可能已变更。
+            if (!allow(title, edit.text, hint, preview)) return refused
+        }
         if (current() != before) return stale
-        val receipt = "已写入 · ${edit.action} · ${edit.target.take(36)}"
+        val receipt = "已写入 · ${edit.action} · ${edit.target.coverLimit(36)}"
         currentCoroutineContext().ensureActive()
         write(edit.next, receipt)
         expected = edit.next

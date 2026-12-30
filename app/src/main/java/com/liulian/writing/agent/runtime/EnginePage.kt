@@ -23,17 +23,6 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
     val c = MaterialTheme.colorScheme
     val context = LocalContext.current
     val idle = !vm.busy && h.progress.isEmpty()
-    var reinstall by remember { mutableStateOf(false) }
-    val status =
-        when {
-            h.progress.isNotBlank() -> h.progress
-            !h.supported && !h.available -> "此架构可安装内嵌版"
-            !h.available -> "尚未安装 · 轻量模式"
-            !h.active -> "已停止 · 轻量模式"
-            vm.busy -> "正在生成 · 本机调用"
-            h.problem.isNotEmpty() -> "环境待检查"
-            else -> "已就绪 · ${h.mode.title}"
-        }
     Column(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = 16.dp)) {
         SectionHeader("本机引擎", back) {}
         Column(
@@ -51,86 +40,49 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
                     Modifier.size(56.dp).background(c.primaryContainer, CircleShape).padding(14.dp),
                     c.primary,
                 )
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text("DeepSeek Harness", style = MaterialTheme.typography.titleLarge)
-                    Text(status, style = MaterialTheme.typography.bodyMedium, color = c.primary)
+                    Text(h.status, color = c.primary)
                 }
             }
-            if (h.progress.isNotBlank()) InkProgress(Modifier.fillMaxWidth(), h.installFraction?.let { { it } })
-            if (h.problem.isNotBlank()) Text(h.problem, color = c.error, style = MaterialTheme.typography.bodySmall)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp)) {
-                listOf("DSH" to "v${h.version}", "运行时" to (if (h.active) h.mode.title else "QuickJS")).forEach {
-                    (label, version) ->
-                    Column(Modifier.weight(1f)) {
-                        Text(version, style = MaterialTheme.typography.titleMedium)
-                        Secondary(label)
-                    }
+            if (h.progress.isNotBlank()) InkProgress(Modifier.fillMaxWidth(), null)
+            if (h.problem.isNotBlank()) Text(h.problem, color = c.error)
+            if (h.available) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("v${h.version}")
+                    Text(h.installSize)
                 }
-            }
-            if (!h.available) InkButton(h::install, Modifier.fillMaxWidth(), idle) { Text("安装环境并自检 · ${h.installSize}") }
-            else
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    InkButton({ h.verify(true) }, Modifier.weight(1f), idle && !h.active) { Text("启动") }
-                    LineButton({ h.enable(false) }, Modifier.weight(1f), idle && h.active) { Text("停止") }
-                    LineButton({ h.verify(true) }, Modifier.weight(1f), idle && h.active) { Text("重启") }
+                    InkButton(h::start, Modifier.weight(1f), idle && !h.active) { Text("启动") }
+                    LineButton(h::stop, Modifier.weight(1f), idle && h.active) { Text("停止") }
+                    LineButton(h::start, Modifier.weight(1f), idle && h.active) { Text("重启") }
                 }
-            Secondary(
-                if (h.supported) "内置官方 DSH CLI 和写作配置。按设备架构离线解包并自检，建议预留 600 MB。"
-                else "此设备仅支持 QuickJS 轻量模式，不含 Linux 命令行。",
-                Modifier.padding(horizontal = 6.dp),
-            )
-            ActionLine(InkIcon.Sparkles, "Skill 与 MCP", "管理写作技能与外部工具") { extensions() }
-            SectionCaption("启动")
-            PaperPanel(Modifier.fillMaxWidth()) {
-                Column {
-                    EngineToggle("打开应用时启用", "下次冷启动生效", h.autoStart, idle && h.available, h::setStartup)
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    EngineToggle("失败时自动切换", "仅在尚未请求模型时切至轻量模式", h.fallback, idle, h::setRecovery)
-                }
-            }
+                EngineToggle("打开应用时启用", h.autoStart, idle, h::setStartup)
+            } else if (h.supported) InkButton(h::install, Modifier.fillMaxWidth(), idle) { Text("联网安装 DSH") }
+            ActionLine(InkIcon.Sparkles, "Skill 与 MCP", action = extensions)
             EngineLogPanel(h.logs, { text -> context.copyPlainText(text, "已复制引擎日志", vm::notify) }) { text ->
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
                 runCatching { context.startActivity(Intent.createChooser(send, "分享日志")) }
                     .onFailure { vm.notify("当前无法分享") }
             }
-            Secondary("本次运行最近 300 行。书稿、密钥和通信内容已隐藏。", Modifier.padding(horizontal = 6.dp))
             SectionCaption("运行环境")
             PaperPanel(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(vertical = 6.dp)) {
-                    if (h.available)
-                        ActionLine(InkIcon.Workflow, "离线诊断", "用测试章节检查工具调用，不消耗额度") {
-                            if (idle) h.verify(false) else vm.notify("请等待当前操作完成")
-                        }
-                    if (h.available)
-                        ActionLine(InkIcon.RefreshCw, "重新安装", "离线安装材料 · ${h.installSize}") {
-                            if (idle) reinstall = true else vm.notify("请等待当前操作完成")
-                        }
-                    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Secondary("Android ${Build.VERSION.RELEASE} · ${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}")
-                        Secondary(h.fingerprint)
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("tawcroot · Linux", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Secondary(when {
+                            h.available -> "已安装"
+                            !h.supported -> "设备不支持"
+                            h.progress.isNotEmpty() -> "安装中"
+                            else -> "未安装"
+                        })
                     }
+                    Secondary("默认安装源 · ${remember { java.net.URI(npmRegistry).host }}")
+                    Secondary("Android ${Build.VERSION.RELEASE} · ${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}")
                 }
             }
         }
     }
-    if (reinstall)
-        InkAlert(
-            onDismissRequest = { reinstall = false },
-            title = { Text("重新安装本机引擎？") },
-            text = { Text("自检通过后会启用新环境并打开自动启动，作品和密钥不受影响。") },
-            confirmButton = {
-                TextButton(
-                    {
-                        reinstall = false
-                        h.install()
-                    },
-                    enabled = idle,
-                ) {
-                    Text("重新安装")
-                }
-            },
-            dismissButton = { TextButton({ reinstall = false }) { Text("取消") } },
-        )
 }
 
 @Composable
@@ -155,12 +107,12 @@ private fun EngineLogPanel(lines: List<String>, copy: (String) -> Unit, share: (
         Column(Modifier.padding(top = 4.dp, bottom = 14.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("日志", style = MaterialTheme.typography.titleMedium)
-                Text("${lines.size} 行", Modifier.weight(1f).padding(start = 10.dp), color = Color(0xFFBBB7B0), fontSize = 13.sp)
+                Spacer(Modifier.weight(1f))
                 IconButton({ copy(text) }, enabled = lines.isNotEmpty()) { Icon(InkIcon.Copy, "复制日志", Modifier.size(19.dp)) }
                 IconButton({ share(text) }, enabled = lines.isNotEmpty()) { Icon(InkIcon.Upload, "分享日志", Modifier.size(19.dp)) }
             }
             Text(
-                text.ifEmpty { "暂无日志。运行离线诊断或发送消息后查看。" },
+                text.ifEmpty { "暂无日志" },
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 108.dp, max = 320.dp)
                     .drawWithContent {
                         drawContent()
@@ -168,23 +120,20 @@ private fun EngineLogPanel(lines: List<String>, copy: (String) -> Unit, share: (
                         if (scroll.canScrollBackward) drawRect(Brush.verticalGradient(listOf(ink, Color.Transparent), endY = edge))
                         if (scroll.canScrollForward) drawRect(Brush.verticalGradient(listOf(Color.Transparent, ink), startY = size.height - edge))
                     }.verticalScroll(scroll),
-                fontSize = 13.sp, lineHeight = 20.sp, fontFamily = FontFamily.Monospace,
+                fontSize = 15.sp, lineHeight = 22.sp, fontFamily = FontFamily.Monospace,
             )
         }
     }
 }
 
 @Composable
-private fun EngineToggle(title: String, hint: String, value: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+private fun EngineToggle(title: String, value: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(enabled) { change(!value) }.padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Secondary(hint)
-        }
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         Switch(value, change, enabled = enabled)
     }
 }

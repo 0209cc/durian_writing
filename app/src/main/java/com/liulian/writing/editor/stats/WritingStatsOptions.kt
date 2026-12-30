@@ -142,9 +142,9 @@ private fun MetricOrder(options: WritingOptions, change: (WritingOptions) -> Uni
         }
         Text(
             when {
-                !sorting -> "轻点显示或隐藏，长按拖动调整顺序。"
-                picked < 0 -> "点选要移动的项目，再点目标位置。"
-                else -> "点选目标位置，再点原项目可取消。"
+                !sorting -> "轻点切换显示，长按排序"
+                picked < 0 -> "选择要移动的项目"
+                else -> "选择目标位置，再点原项取消"
             },
             style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant,
         )
@@ -280,7 +280,7 @@ private fun MetricOption(
     }
 }
 
-private fun WritingMetric.symbol(): ImageVector = when (this) {
+internal fun WritingMetric.symbol(): ImageVector = when (this) {
     WritingMetric.Words -> InkIcon.Feather
     WritingMetric.Duration -> InkIcon.History
     WritingMetric.Speed -> InkIcon.Zap
@@ -288,14 +288,15 @@ private fun WritingMetric.symbol(): ImageVector = when (this) {
     WritingMetric.IdleTime -> hourglass
     WritingMetric.Device -> phone
     WritingMetric.Plan -> InkIcon.ListChecks
-    WritingMetric.Streak -> calendar
+    WritingMetric.Streak -> statsCalendar
     WritingMetric.Books -> InkIcon.BookOpen
 }
 
 private val teaBreak by metricLine("tea", "M4 9h13v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6z M17 10h2a3 3 0 0 1 0 6h-2 M8 3v3 M13 3v3")
 private val hourglass by metricLine("sand", "M5 3h14 M5 21h14 M7 3v3q0 3 5 6q5 3 5 6v3 M17 3v3q0 3-5 6q-5 3-5 6v3 M8 7h8 M10 18h4")
 private val phone by metricLine("device", "M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2z M11 18h2")
-private val calendar by metricLine("days", "M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2z M7 3v4 M17 3v4 M3 10h18 M8 15l3 3 5-5")
+internal val statsCalendar by metricLine("days", "M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2z M7 3v4 M17 3v4 M3 10h18 M8 15l3 3 5-5")
+internal val statsTrend by metricLine("trend", "M3 18l7-7 4 4 7-9 M14 6h7v7")
 
 private fun metricLine(name: String, path: String) = lazy {
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {

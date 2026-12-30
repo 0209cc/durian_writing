@@ -2,9 +2,11 @@ package com.liulian.writing
 
 import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -19,6 +21,47 @@ import org.robolectric.annotation.GraphicsMode
 @Config(application = IsolatedWritingApp::class, sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AttachmentImportTest {
+    @Test
+    fun bookCoverUsesTheSubmittedImageAndPersistsWithoutItsOriginal() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val uri = Uri.parse("content://picker/${uid()}")
+        val bitmap = Bitmap.createBitmap(960, 1440, Bitmap.Config.ARGB_8888)
+        val png = ByteArrayOutputStream()
+        assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, png))
+        bitmap.recycle()
+        shadowOf(app.contentResolver).registerInputStream(uri, png.toByteArray().inputStream())
+        val image = app.readAttachment(uri)
+        val draft = Book().withChat(Chat(files = listOf(image)))
+        var current = draft.submitted(emptyList())
+        val desk = AgentDesk(draft, { current }, {}, {}, { next, receipt ->
+            assertFalse(next.coverImage in bookChanges(current, next, receipt))
+            current = next
+        }, attachmentCover = { app.attachmentCover(it) }) { error("不应委派") }
+        val args = JSONObject().put("title", "江上灯").put("image", image.name)
+        val conflict = JSONObject(args.toString()).put("cover", "寒梅映雪")
+        assertTrue(JSONObject(desk.invoke("mcp_write_profile", conflict) { error("封面只能选一种") }).has("error"))
+        var preview = ""
+        val reply = desk.invoke("mcp_write_profile", args) { approval ->
+            val cover = requireNotNull(approval.cover)
+            assertEquals("江上灯", cover.title)
+            assertTrue(current.coverImage.isEmpty())
+            assertTrue(image.name in approval.arguments)
+            preview = cover.image
+            true
+        }
+        assertTrue(JSONObject(reply).has("result"))
+        assertTrue(preview.isNotEmpty() && preview !in reply && checkNotNull(image.sourceId) !in reply)
+        assertTrue(app.original(image).delete())
+        val saved = decodeLibrary(Library(listOf(current)).encode()).book
+        assertEquals(preview, saved.coverImage)
+        val jpeg = android.util.Base64.decode(saved.coverImage, android.util.Base64.NO_WRAP)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+        assertEquals("image/jpeg", bounds.outMimeType)
+        assertEquals(960, bounds.outHeight)
+        assertEquals(640, bounds.outWidth)
+    }
+
     @Test
     fun draftAndSentImageSurviveLocalReloadAndStartupCleanup() {
         val app = RuntimeEnvironment.getApplication()

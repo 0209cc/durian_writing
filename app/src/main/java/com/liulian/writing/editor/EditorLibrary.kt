@@ -179,7 +179,7 @@ internal fun EditorChapters(
             InkAlert(
                 onDismissRequest = { deleteId = null },
                 title = { Text("删除这一章？") },
-                text = { Text("「${item.title.take(48)}」将移入章节回收站，可在目录顶部恢复。") },
+                text = { Text("「${item.title.take(48)}」将移入章节回收站。") },
                 confirmButton = {
                     TextButton(
                         onClick = {
@@ -316,8 +316,8 @@ internal fun EditorNotes(
                                 Box(Modifier.fillMaxSize(), propagateMinConstraints = true) {
                                     if (buffer.value.text.isEmpty()) {
                                         Text(
-                                            if (editingSummary) "记录本章的重要事件、人物变化和伏笔…"
-                                            else "点上方分类插入小节，或直接记录人物关系、故事大纲和灵感…",
+                                            if (editingSummary) "本章事件、人物变化、伏笔…"
+                                            else "人物关系、大纲、灵感…",
                                             style = style,
                                             color = colors.onSurfaceVariant,
                                         )

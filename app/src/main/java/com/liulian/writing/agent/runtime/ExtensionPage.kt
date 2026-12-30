@@ -23,13 +23,21 @@ internal fun ConfirmMcp(request: McpApproval) =
         }
         InkAlert(
             onDismissRequest = reject,
-            title = { Text(if (request.server == "榴莲写作 · 本机工具") "允许这次操作？" else "允许调用外部工具？") },
+            title = { Text(when (request.server) {
+                "榴莲写作 · 本机工具", "榴莲写作 · 智能体" -> "允许这次操作？"
+                else -> "允许调用外部工具？"
+            }) },
             text = {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = PaperSpace.fields) {
                     Text(request.server, style = MaterialTheme.typography.titleSmall)
                     Text(request.tool)
                     Secondary(request.notice)
                     Text(request.arguments, style = MaterialTheme.typography.bodySmall)
+                    request.cover?.let {
+                        Box(Modifier.align(Alignment.CenterHorizontally).width(120.dp).aspectRatio(.75f)) {
+                            BindingArt(it.style, it.image, it.title)
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -131,9 +139,8 @@ internal fun ExtensionPage(vm: Notebook, back: () -> Unit) {
                 InkChoice(!remote, { remote = false }, { Text("写作技能 · ${data.skills.size + protectedSkills.size}") })
                 InkChoice(remote, { remote = true }, { Text("MCP 服务 · ${data.connectors.size}") })
             }
-            if (vm.busy) Secondary("本轮生成结束后可以修改设置。")
+            if (vm.busy) Secondary("生成中，设置暂不可改")
             if (!remote) {
-                Secondary("DSH 和轻量模式按需读取技能，不执行脚本。")
                 Secondary("内置 · 始终启用 · 只读")
                 PaperPanel(Modifier.fillMaxWidth()) {
                     Column {
@@ -141,6 +148,7 @@ internal fun ExtensionPage(vm: Notebook, back: () -> Unit) {
                             if (i > 0) FormRule(Modifier.padding(horizontal = 14.dp))
                             Row(
                                 Modifier.fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .clickable(onClickLabel = "查看技能简介") { selectedSkill = builtin }
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -192,7 +200,7 @@ internal fun ExtensionPage(vm: Notebook, back: () -> Unit) {
                     }
                 }
             } else {
-                Secondary("支持 HTTPS Streamable HTTP 服务。先连接并核对工具，再打开开关。每次调用都需你确认参数。")
+                Secondary("外部工具每次调用前需确认参数")
                 data.connectors.forEachIndexed { i, item ->
                     ExtensionRow(
                         item.label,
@@ -218,7 +226,6 @@ internal fun ExtensionPage(vm: Notebook, back: () -> Unit) {
                 ) {
                     Text("添加 MCP 服务")
                 }
-                Secondary("仅连接可信服务。令牌由本机密钥加密保存，不发送给模型。移动版不运行 stdio 命令。")
             }
         }
         val viewed = selectedSkill
@@ -227,7 +234,7 @@ internal fun ExtensionPage(vm: Notebook, back: () -> Unit) {
             InkAlert(
                 onDismissRequest = { remove = false },
                 title = { Text("删除「${skill?.name ?: server?.label}」？") },
-                text = { Text("将移除本机配置，无法撤销。") },
+                text = { Text("删除后无法恢复") },
                 confirmButton = {
                     TextButton(
                         {
@@ -272,7 +279,7 @@ internal fun ExtensionPage(vm: Notebook, back: () -> Unit) {
                                 minLines = 5,
                                 maxLines = 10,
                             )
-                            Secondary("${doc.body.length} / 16000 字 · 请在启用前检查内容。")
+                            Secondary("${doc.body.length} / 16000 字")
                         }
                         server?.let { item ->
                             PaperField(
@@ -289,7 +296,7 @@ internal fun ExtensionPage(vm: Notebook, back: () -> Unit) {
                                         item.copy(url = it.trim().take(1024), token = "", tools = "[]", enabled = false)
                                 },
                                 Modifier.fillMaxWidth(),
-                                label = { Text("HTTPS 端点") },
+                                label = { Text("HTTPS 端点（Streamable HTTP）") },
                                 placeholder = { Text("https://example.org/mcp") },
                                 singleLine = true,
                             )
@@ -301,6 +308,7 @@ internal fun ExtensionPage(vm: Notebook, back: () -> Unit) {
                                 singleLine = true,
                                 visualTransformation = PasswordVisualTransformation(),
                             )
+                            Secondary("仅连接可信服务")
                             LineButton(
                                 {
                                     if (runCatching { item.endpoint() }.isFailure)
@@ -327,7 +335,7 @@ internal fun ExtensionPage(vm: Notebook, back: () -> Unit) {
                             }
                             val list = JSONArray(item.tools)
                             if (list.length() > 0) {
-                                Secondary("可用工具 ${list.length()} · 最多读取 24 项")
+                                Secondary("可用工具 ${list.length()} / 24")
                                 repeat(list.length()) { i ->
                                     Text(
                                         list.getJSONObject(i).getString("name"),
@@ -349,7 +357,7 @@ internal fun ExtensionPage(vm: Notebook, back: () -> Unit) {
                             skill?.let { doc ->
                                 val clean = doc.copy(name = doc.name.trim(), description = doc.description.trim())
                                 if (!clean.valid()) error = "请填写名称、适用情景和正文。"
-                                else if (!data.nameAvailable(clean.name, index)) error = "名称已被内置或自定义技能使用，请换一个名称。"
+                                else if (!data.nameAvailable(clean.name, index)) error = "技能名称已被使用"
                                 else persist(data.copy(skills = data.skills.changed(index, clean)))
                             }
                             server?.let { item ->
@@ -396,7 +404,6 @@ private fun SkillSummary(doc: SkillDoc, close: () -> Unit) {
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = PaperSpace.fields) {
                 Text(doc.description, color = MaterialTheme.colorScheme.onSurface)
-                Secondary("内置技能不可编辑或删除。对话中可点名使用。")
                 if (polish) Secondary("榴莲写作 · GPL-3.0-only")
             }
         },

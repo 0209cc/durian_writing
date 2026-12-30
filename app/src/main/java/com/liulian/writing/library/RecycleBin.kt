@@ -157,7 +157,7 @@ internal fun RecycleBin(vm: Notebook, back: () -> Unit) {
             }
         }
     }
-    val warning = "书中的正文、已回收章节、资料和对话将永久删除，无法恢复。"
+    val warning = "正文、已回收章节、资料和对话将永久删除。"
     deleting?.let { book ->
         Confirm("彻底删除《${book.title.take(48)}》？", warning, { deleting = null }) {
             deleting = null

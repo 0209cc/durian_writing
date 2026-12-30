@@ -86,7 +86,7 @@ internal fun ChapterTrashPage(vm: Notebook, back: () -> Unit) {
             }
         }
     }
-    val warning = "章节正文、版本、批注、章纲、便签、摘要和章节专属资料将永久删除，无法恢复。全书人物、伏笔和知识库资料会保留。"
+    val warning = "正文、版本、批注和章节专属资料将永久删除，全书资料保留。"
     deleting?.let { entry ->
         val title = entry.chapter.title.ifBlank { "未命名章节" }
         Confirm("永久删除「${title.take(48)}」？", warning, { deleting = null }) {

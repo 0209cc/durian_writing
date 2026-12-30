@@ -154,6 +154,13 @@ private fun pdfPages(file: File, name: String, count: Int): List<MediaFrame> {
 private fun readImage(file: File): ByteArray =
     decodeImage(file, 1800) { bitmap, orientation -> bitmap.encodeFrame(MAX_EDGE, orientation) }
 
+/** 仅从本轮已选择的应用内副本取图，复用附件的尺寸、方向和隐私处理，符合书架 JPEG 上限。 */
+internal fun Context.attachmentCover(file: ChatFile): String {
+    require(file.kind == "image")
+    val jpeg = decodeImage(original(file), 1920) { bitmap, orientation -> bitmap.encodeFrame(960, orientation) }
+    return Base64.getEncoder().encodeToString(jpeg)
+}
+
 /** 预览只使用受信任的本机副本，不生成模型请求里的 JPEG，也不把位图写入书库。 */
 internal fun Context.attachmentBitmap(file: ChatFile, expanded: Boolean): Bitmap {
     require(file.kind == "image")

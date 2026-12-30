@@ -64,7 +64,7 @@ internal fun CharacterForm(
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
-                        error = "无法读取头像，请选择 24 MiB 以内的有效图片。"
+                        error = "读取失败，请换用 24 MiB 以内的图片"
                     } finally {
                         loading(false)
                     }

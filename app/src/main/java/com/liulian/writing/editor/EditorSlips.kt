@@ -112,7 +112,7 @@ internal fun SlipSettings(chapter: Chapter, session: EditorSession, pins: SlipPi
             )
         }
         Text(
-            if (selected == Slip.Plan) "与本章蓝图同步，自动保存" else "与素材库的灵感便签同步，不随正文发给智能体",
+            if (selected == Slip.Plan) "同步至本章蓝图" else "便签不随正文发送",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

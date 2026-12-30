@@ -151,14 +151,14 @@ internal fun PortraitStudio(
         Text(
             when {
                 model == null -> "正在读取模型…"
-                model.isNullOrBlank() -> "请先在「我的 → 设置 → 生图 API」配置图片模型。"
-                else -> "仅发送描述与构图，按张计费以服务商为准。"
+                model.isNullOrBlank() -> "请在设置中配置生图 API"
+                else -> "仅发送描述和构图，可能按张计费。"
             },
             style = MaterialTheme.typography.bodySmall,
         )
         if (busy) {
             InkProgress(Modifier.fillMaxWidth())
-            Text("正在绘制，取消后服务商仍可能计费。")
+            Text("绘制中，取消仍可能计费。")
         }
         if (error.isNotEmpty()) Text(error, color = c.error)
         if (picture.isNotEmpty()) TextButton(onClick = ::draw, enabled = !busy) { Text("重新生成") }

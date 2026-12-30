@@ -332,11 +332,11 @@ internal fun CoverStudio(vm: Notebook, back: () -> Unit, settings: () -> Unit) {
     when (sheet) {
         "ratio" ->
             PaperSheet("画幅", close) {
-                ActionLine(InkIcon.Book, "书架 3:4", "1080 × 1440，适合本应用书架") {
+                ActionLine(InkIcon.Book, "书架 3:4", "1080 × 1440") {
                     design = design.copy(tall = false)
                     close()
                 }
-                ActionLine(InkIcon.Image, "长封面 9:16", "1080 × 1920，适合导出长图") {
+                ActionLine(InkIcon.Image, "长封面 9:16", "1080 × 1920") {
                     design = design.copy(tall = true)
                     close()
                 }
@@ -355,13 +355,13 @@ internal fun CoverStudio(vm: Notebook, back: () -> Unit, settings: () -> Unit) {
             }
         "save" ->
             PaperSheet("保存封面", close) {
-                ActionLine(InkIcon.History, "保存到历史", "在本机保留底图和可编辑排版，每本书最近 16 份") {
+                ActionLine(InkIcon.History, "保存到历史", "每本书保留最近 16 份") {
                     start("保存封面", "保存失败，请检查剩余空间。") {
                         withContext(Dispatchers.IO) { store.save(design, source, background, song) }
                         vm.notify("已保存到本书封面历史")
                     }
                 }
-                ActionLine(InkIcon.Download, "导出 PNG", "$posterWidth × ${design.height}，选择保存位置") {
+                ActionLine(InkIcon.Download, "导出 PNG", "$posterWidth × ${design.height}") {
                     close()
                     awaitingExport = true
                     try {
@@ -377,7 +377,7 @@ internal fun CoverStudio(vm: Notebook, back: () -> Unit, settings: () -> Unit) {
                 onDismissRequest = close,
                 title = { Text("应用封面？") },
                 text = {
-                    Text("将替换《${book.title}》的书架封面，不会修改书名或作者。" + if (design.tall) "书架将居中裁切长图，建议先改为 3:4。" else "")
+                    Text("将替换《${book.title}》的书架封面。" + if (design.tall) "长图将居中裁切为 3:4。" else "")
                 },
                 dismissButton = { TextButton(close) { Text("取消") } },
                 confirmButton = {
@@ -437,7 +437,7 @@ private fun StudioHistorySheet(
     val formatter = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     PaperSheet("本书封面历史", close) {
         Text(
-            if (entries.isEmpty()) "还没有封面。选图、生成底图或保存排版后会显示在这里。" else "仅在本机保留最近 16 份。点选记录可恢复底图和文字排版。",
+            if (entries.isEmpty()) "暂无封面记录" else "本机仅保留最近 16 份。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -477,7 +477,7 @@ private fun StudioHistorySheet(
         InkAlert(
             onDismissRequest = { deleting = null },
             title = { Text("删除这份历史封面？") },
-            text = { Text("删除后无法恢复，不会影响已应用的书架封面。") },
+            text = { Text("删除后无法恢复。") },
             dismissButton = { TextButton({ deleting = null }) { Text("取消") } },
             confirmButton = {
                 TextButton({

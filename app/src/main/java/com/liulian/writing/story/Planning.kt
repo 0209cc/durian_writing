@@ -214,13 +214,13 @@ internal fun Outline(book: Book, tab: Int, save: (Book) -> Unit, tools: PlanTool
             }
         val scope =
             when (tab) {
-                0 -> "全书共用，随写作请求发送。"
-                1 -> "日常写作不自动发送完整大纲。"
-                2 -> "蓝图只随本章的写作请求发送。"
-                else -> "情节全书共用，不会改动章纲。"
+                0 -> "随全书写作请求发送"
+                1 -> "写作时不自动发送完整大纲"
+                2 -> "仅随本章写作请求发送"
+                else -> "全书共用"
             }
         Text(
-            "${scope}AI 拟稿只预填指令，收到草案后可选「保存$title」采用。",
+            scope,
             Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
             style = MaterialTheme.typography.bodySmall,
             color = c.onSurfaceVariant,
@@ -257,17 +257,9 @@ internal fun CastTimeline(book: Book, view: StoryView, save: (Book) -> Unit, too
             if (entries.isEmpty()) {
                 EmptyRecords(
                     if (filter == 1) InkIcon.UsersRound else InkIcon.UserRound,
-                    if (filter == 1) "暂无关系记录" else "还没有人物记录",
-                    if (filter == 1) "填入关系对象，即可记录两人的关系。" else "点「记录变化」写下人物身份、近况或关系，供全书使用。",
+                    if (filter == 1) "暂无关系记录" else "暂无人物记录",
                 )
-            } else
-                Text(
-                    if (filter == 2) "全书记录和原有章节变化均可在这里编辑。"
-                    else "全书记录作为初始状态，已有章节变化按章序更新。",
-                    Modifier.padding(vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            }
         }
         items(entries, key = { it.id }) { change ->
             val chapter = view.castScope(change)
@@ -295,7 +287,7 @@ internal fun CastTimeline(book: Book, view: StoryView, save: (Book) -> Unit, too
             val value = entry.copy(name = name.trim(), other = other.trim(), text = text.trim())
             val conflict =
                 data.cast.any { it.id != entry.id && it.chapterId == entry.chapterId && it.pair == value.pair }
-            Hint(if (entry.chapterId == null) "全书共用，不绑定章节。" else "从${view.castScope(entry)}生效，直到下一次变化。")
+            Hint(if (entry.chapterId == null) "全书共用" else view.castScope(entry))
             Field("人物姓名", name, { name = it })
             val people = remember(view) {
                 view.states.flatMap { listOf(it.name, it.other) }.filter { it.isNotBlank() }.distinct()
@@ -304,11 +296,11 @@ internal fun CastTimeline(book: Book, view: StoryView, save: (Book) -> Unit, too
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     people.forEach { person -> TextButton(onClick = { name = person }) { Text(person) } }
                 }
-            Field("关系对象（留空则记录个人状态）", other, { other = it })
-            Field(if (other.isBlank()) "身份、位置、近况与已知信息" else "两人的关系与变化原因", text, { text = it }, true)
+            Field("关系对象（选填）", other, { other = it })
+            Field(if (other.isBlank()) "人物状态" else "关系与变化原因", text, { text = it }, true)
             val same = name.isNotBlank() && value.name == value.other
             if (conflict || same)
-                Text(if (same) "请选择另一位人物" else "已有相同记录，请在「全部记录」中编辑。", color = MaterialTheme.colorScheme.error)
+                Text(if (same) "请选择另一位人物" else "记录已存在，请到「全部记录」编辑", color = MaterialTheme.colorScheme.error)
             SaveActions(
                 exists,
                 !conflict && !same && name.isNotBlank() && text.isNotBlank(),
@@ -358,12 +350,11 @@ internal fun Threads(book: Book, view: StoryView, save: (Book) -> Unit, locate: 
                 EmptyRecords(
                     InkIcon.Bookmark,
                     when (filter) {
-                        1 -> "没有到期或逾期的线索"
-                        2 -> "没有待回收的线索"
+                        1 -> "暂无到期或逾期伏笔"
+                        2 -> "暂无待回收伏笔"
                         3 -> "暂无回收记录"
-                        else -> "还没有伏笔"
+                        else -> "选中正文后点「新建伏笔」"
                     },
-                    if (filter == 0) "在正文中长按选中文字，点「新建伏笔」。" else "切换到「全部」查看其他伏笔。",
                 )
             }
         }
@@ -466,10 +457,10 @@ internal fun ThreadEditor(
                 },
             )
             if (invalid)
-                Text("请输入不小于 ${start + 1} 的整数章号。", color = MaterialTheme.colorScheme.error)
+                Text("章号须为不小于 ${start + 1} 的整数", color = MaterialTheme.colorScheme.error)
             else if (due != null)
-                Hint(view.index(due)?.let { "跟随章节《${book.chapters[it].title}》" } ?: "目标章节在回收站，恢复后继续提醒。")
-            else Hint("可填未创建的章号，按目录顺序提醒，不会新建章节。")
+                Hint(view.index(due)?.let { "跟随《${book.chapters[it].title}》" } ?: "目标章在回收站，恢复后提醒")
+            else Hint("可填尚未创建的章号")
             LineButton(onClick = { picker = "due" }, modifier = Modifier.fillMaxWidth()) {
                 Text("从已有章节选择")
                 Icon(InkIcon.ChevronDown, null)
@@ -531,14 +522,11 @@ private fun RecordFilters(labels: List<String>, selected: Int, select: (Int) -> 
 }
 
 @Composable
-private fun EmptyRecords(icon: ImageVector, title: String, hint: String) {
+private fun EmptyRecords(icon: ImageVector, title: String) {
     val c = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(icon, null, Modifier.size(24.dp), c.primary)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Hint(hint)
-        }
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
     }
 }
 
@@ -644,11 +632,11 @@ internal fun KnowledgeList(book: Book, view: StoryView, save: (Book) -> Unit, fo
                         c.onSurfaceVariant,
                     )
                     Text(
-                        if (query.isBlank()) "本章还没有可查阅的资料" else "没有找到匹配的资料",
+                        if (query.isBlank()) "本章暂无资料" else "无匹配资料",
                         fontFamily = LocalWritingFont.current,
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    if (query.isBlank()) Hint("点「新增资料」记下地理、风俗或人物小传。") else TextButton({ query = "" }) { Text("查看全部资料") }
+                    if (query.isNotBlank()) TextButton({ query = "" }) { Text("查看全部资料") }
                 }
             }
         items(references, key = { "reference:${it.title}" }) { volume ->

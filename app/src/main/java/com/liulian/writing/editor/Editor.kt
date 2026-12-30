@@ -636,11 +636,10 @@ internal fun Editor(
                             chapter.plan,
                             { text -> session.update(chapter.id) { it.copy(plan = text) } },
                             Modifier.fillMaxWidth(),
-                            placeholder = { Text("本章目标、冲突转折、章末悬念…") },
+                            placeholder = { Text("目标、转折、悬念…") },
                             minLines = 4,
                             maxLines = 10,
                         )
-                        Text("自动保存至本章蓝图", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             TextButton(onClick = { open(EditorPanel.Blueprint) }) { Text("完整蓝图") }
                             InkButton(onClick = close) { Text("完成") }
@@ -663,9 +662,9 @@ internal fun Editor(
                     EditorDialog(if (chapter.finalized) "重新打开修改" else "本章定稿", close) {
                         Text(
                             when {
-                                chapter.finalized -> "定稿已收入版本历史，重新打开后可以继续修改。"
-                                chapter.body.isBlank() -> "写下正文后才能定稿。"
-                                else -> "保存《${chapter.title}》为一个历史版本并锁定正文。仍可查找、阅读和导出。"
+                                chapter.finalized -> "原定稿保留在版本历史中。"
+                                chapter.body.isBlank() -> "正文为空，无法定稿。"
+                                else -> "保存《${chapter.title}》的历史版本并锁定正文。"
                             }
                         )
                         if (chapter.finalized || chapter.revision.versions.any { it.label == "定稿" }) {
@@ -674,7 +673,7 @@ internal fun Editor(
                             val clues =
                                 book.story.threads.count { it.chapterId == chapter.id || it.resolvedId == chapter.id }
                             Text(
-                                "需复核：本章 $people 条人物记录、$clues 条线索；后续 ${later.count { it.plan.isNotBlank() }} 份蓝图、${later.count { it.finalized }} 章定稿。修改不会自动改写这些内容。",
+                                "需手动复核本章 $people 条人物记录、$clues 条线索，以及后续 ${later.count { it.plan.isNotBlank() }} 份蓝图、${later.count { it.finalized }} 章定稿。",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }

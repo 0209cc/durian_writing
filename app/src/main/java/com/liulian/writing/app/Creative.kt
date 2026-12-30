@@ -23,6 +23,22 @@ fun About() {
     var result by rememberSaveable { mutableStateOf("") }
     var showStar by rememberSaveable { mutableStateOf(true) }
     var license by rememberSaveable { mutableStateOf(false) }
+    var changes by rememberSaveable { mutableStateOf(false) }
+    if (changes) {
+        InkAlert(
+            onDismissRequest = { changes = false },
+            title = { Text("榴莲写作 ${BuildConfig.VERSION_NAME}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("更新内容", style = MaterialTheme.typography.titleMedium, color = c.tertiary)
+                    Text("• 新建大纲卡、情节卡和角色卡改用小幅水墨笔触。\n• 智能体可调整目录、书名、封面和简介。\n• 本机引擎改用国内镜像，日志下方可查看运行环境。")
+                    Text("修复内容", style = MaterialTheme.typography.titleMedium, color = c.tertiary)
+                    Text("• 重新打开作品时默认进入章节页。\n• 修复部分设备安装 DSH 时的域名解析错误（EBUSY）。\n• 恢复码字设置、模型和写作技能的说明。")
+                }
+            },
+            confirmButton = { TextButton({ changes = false }) { Text("关闭") } },
+        )
+    }
     if (license) {
         val terms = remember { context.assets.open("GPL-3.0.txt").bufferedReader().use { it.readText() } }
         InkAlert(
@@ -59,8 +75,11 @@ fun About() {
                 )
             }
         }
-        Text("书稿保存在本机。使用 AI 时，相关内容会发送给所选模型。", style = MaterialTheme.typography.bodyMedium)
-        TextButton({ license = true }) { Text("开源许可 · GPL-3.0-only") }
+        Text("书稿保存在本机，使用 AI 时会将相关内容发给所选模型。", style = MaterialTheme.typography.bodyMedium)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = PaperSpace.actions) {
+            TextButton({ changes = true }) { Text("更新与修复") }
+            TextButton({ license = true }) { Text("开源许可 · GPL-3.0-only") }
+        }
         if (showStar)
             PaperPanel(Modifier.fillMaxWidth(), 12) {
                 Row(
@@ -68,12 +87,8 @@ fun About() {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(InkIcon.Sparkles, null, Modifier.size(18.dp), c.tertiary)
-                    Text(
-                        "喜欢榴莲写作？",
-                        Modifier.weight(1f).padding(start = 8.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
                     TextButton({ open() }) { Text("去点 Star") }
+                    Spacer(Modifier.weight(1f))
                     IconButton({ showStar = false }) { Icon(InkIcon.X, "关闭推荐", Modifier.size(16.dp)) }
                 }
             }

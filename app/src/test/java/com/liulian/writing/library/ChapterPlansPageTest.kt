@@ -45,8 +45,10 @@ class ChapterPlansPageTest {
             vm.book
         }
         onNodeWithText("AI 填空").performClick()
-        onNodeWithText("第 1 至 4 章中有 2 章空白", substring = true).assertIsDisplayed()
-        onNodeWithText("请先在模型管理中登录账号或配置文本模型。").assertIsDisplayed()
+        onNode(hasSetTextAction() and hasText("起始章") and hasText("1")).assertIsDisplayed()
+        onNode(hasSetTextAction() and hasText("结束章") and hasText("4")).assertIsDisplayed()
+        onNodeWithText("仅补全 2 个空白章纲，中断后保留已填内容。").assertIsDisplayed()
+        onNodeWithText("请在模型管理中登录或配置文本模型").assertIsDisplayed()
         onNodeWithText("开始填空").assertDoesNotExist()
         captureScreen("chapter-plans-range", dialog = true)
         onNodeWithText("返回章纲").performClick()

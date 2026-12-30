@@ -376,7 +376,7 @@ internal fun LazyListScope.readingShelf(reader: StudyReader, enabled: Boolean) {
             InkAlert(
                 { remove = false },
                 title = { Text("移出在线书架？") },
-                text = { Text("将删除《${book.hit.title}》的阅读进度和已下载章节，保留本地作品及笔记。") },
+                text = { Text("删除《${book.hit.title}》的进度和已下载章节，保留本地作品及笔记。") },
                 confirmButton = {
                     TextButton({
                         remove = false
@@ -476,7 +476,7 @@ internal fun ReadingDesk(reader: StudyReader, book: OnlineEntry, enabled: Boolea
                     }
                 }
                 LineButton({ reader.prepare(book, start, end) }, Modifier.fillMaxWidth(), enabled) { Text("载入选段并核对用量") }
-                Secondary("仅载入所选章节，确认前不发送给模型。")
+                Secondary("确认后才发送给模型。")
             }
             InkSearch(filter, { filter = it.take(80) }, "按序号或章名查找", enabled = enabled)
         }
@@ -548,6 +548,6 @@ private fun FanqieRange(reader: StudyReader, book: OnlineEntry, enabled: Boolean
         LineButton({ reader.prepare(book, start, end) }, Modifier.fillMaxWidth(), enabled && valid) {
             Text("拆解所选正文")
         }
-        Secondary("只读取选中的公开章节，复用已下载内容。核对用量并确认后才发送给模型。")
+        Secondary("仅限公开章节，确认后才发送给模型。")
     }
 }

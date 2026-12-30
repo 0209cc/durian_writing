@@ -98,7 +98,7 @@ internal fun RadarToolbar(shelf: RankShelf, enabled: Boolean) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("每日 12:00 更新", style = MaterialTheme.typography.titleMedium)
-                Secondary(shelf.viewing?.let { "已保存 · ${it.day}" } ?: "刷新后自动保存至本机")
+                shelf.viewing?.let { Secondary("已保存 · ${it.day}") }
             }
             Switch(auto, { auto = it; setRadarEnabled(context, it) })
         }
@@ -171,16 +171,16 @@ internal fun RadarLinks(session: StudySession, book: RankedBook, enabled: Boolea
         InkButton({ page = 2 }, Modifier.weight(1f), available, compact = true) { Text("拆正文") }
     }
     if (page == 1) PaperSheet(book.title, { page = 0 }) {
-        ActionLine(InkIcon.Download, "番茄下载", "查看目录、选章或离线阅读") { page = 0; session.reader.open(hit) }
-        ActionLine(InkIcon.Book, "分析资料", "只分析简介与公开章名，不读取正文") {
+        ActionLine(InkIcon.Download, "番茄目录与下载") { page = 0; session.reader.open(hit) }
+        ActionLine(InkIcon.Book, "分析资料", "不含正文") {
             page = 0
             val shelf = session.ranking
             val material = book.material(shelf.category, shelf.index?.cutoff.orEmpty())
             if (book.coverUrl.isBlank()) session.select(material, true)
             else session.work("读取封面") { session.select(material.copy(coverImage = context.radarImage(book.coverUrl)), true) }
         }
-        if (book.author.isNotBlank()) ActionLine(InkIcon.Search, "书源找正文", "核对同名作品与作者") { page = 0; session.findText(book) }
-        ActionLine(InkIcon.BookOpen, "番茄原页", "在浏览器中打开") {
+        if (book.author.isNotBlank()) ActionLine(InkIcon.Search, "书源找正文") { page = 0; session.findText(book) }
+        ActionLine(InkIcon.BookOpen, "在浏览器打开番茄原页") {
             page = 0
             try { uri.openUri(hit.url) } catch (_: Exception) { session.error = "无法打开番茄原页，请检查系统浏览器" }
         }
@@ -189,7 +189,7 @@ internal fun RadarLinks(session: StudySession, book: RankedBook, enabled: Boolea
         var start by rememberSaveable { mutableStateOf("1") }
         var end by rememberSaveable { mutableStateOf("1") }
         Text(book.title, style = MaterialTheme.typography.titleLarge)
-        if (book.chapterCount > 0) Secondary("共 ${book.chapterCount} 章 · 按目录顺序选取")
+        if (book.chapterCount > 0) Secondary("共 ${book.chapterCount} 章")
         Row(horizontalArrangement = PaperSpace.actions) {
             StudyIndex("起章", start, enabled, Modifier.weight(1f)) { start = it }
             StudyIndex("末章", end, enabled, Modifier.weight(1f)) { end = it }
@@ -199,11 +199,11 @@ internal fun RadarLinks(session: StudySession, book: RankedBook, enabled: Boolea
                 LineButton({ start = "1"; end = n.toString() }, Modifier.weight(1f)) { Text(if (n == 1) "首章" else "前 $n 章") }
             }
         }
-        Secondary("只载入你有权使用的公开章节，优先使用本地缓存。核对用量并确认后才发送给模型。")
+        Secondary("仅限有权使用的公开章节，确认后才发送给模型。")
         val a = start.toIntOrNull() ?: 0
         val b = end.toIntOrNull() ?: 0
         val valid = a > 0 && b >= a && b - a < 1500
-        if (!valid) Text("起章须大于 0，末章不能小于起章，每次最多 1500 章", color = MaterialTheme.colorScheme.error)
+        if (!valid) Text("章号从 1 起，末章不能早于起章，最多 1500 章", color = MaterialTheme.colorScheme.error)
         InkButton({ page = 0; session.reader.prepareRank(hit, start, end) }, Modifier.fillMaxWidth(), available && valid) { Text("载入正文并核对用量") }
     }
 }

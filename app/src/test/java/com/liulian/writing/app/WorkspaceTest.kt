@@ -3,6 +3,7 @@ package com.liulian.writing
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -112,7 +113,8 @@ class WorkspaceTest {
             onNode(hasSetTextAction()).performTextInput("短篇")
             onNodeWithText("创建").performClick()
             onNodeWithText("短篇").performClick()
-            onNodeWithText("文件夹是空的，点 + 新建作品").assertIsDisplayed()
+            onNodeWithText("文件夹为空").assertIsDisplayed()
+            onNodeWithContentDescription("新建作品").assertIsDisplayed().assertIsEnabled()
             onNodeWithContentDescription("返回").performClick()
             onNode(hasClickAction() and hasText("书架")).assertIsDisplayed()
             Unit
@@ -248,6 +250,25 @@ class WorkspaceTest {
         }
 
     @Test
+    fun catalogKeepsTabForChildPagesButReopensOnChapters() =
+        with(compose) {
+            home()
+            onNodeWithText("1 章 · 0 字").performClick()
+            onNodeWithText("大纲").performClick()
+            onNodeWithText("新建大纲卡").assertIsDisplayed().assertHasClickAction()
+                .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            onNodeWithContentDescription("作品选项").performClick()
+            onNodeWithText("章节回收站").performScrollTo().performClick()
+            onNodeWithContentDescription("返回").performClick()
+            onNodeWithText("大纲").assertIsSelected()
+            onNodeWithContentDescription("返回").performClick()
+            onNodeWithText("1 章 · 0 字").performClick()
+            onNodeWithText("章节").assertIsSelected()
+            onNodeWithText("第一章").assertIsDisplayed()
+            Unit
+        }
+
+    @Test
     fun browseChapterDetailsFromCatalog() =
         with(compose) {
             home()
@@ -258,7 +279,7 @@ class WorkspaceTest {
             onNodeWithText("记录变化").assertIsDisplayed()
             onNodeWithText("伏笔").performScrollTo().performClick()
             onNodeWithText("埋下伏笔").assertDoesNotExist()
-            onNodeWithText("在正文中长按选中文字，点「新建伏笔」。").assertIsDisplayed()
+            onNodeWithText("选中正文后点「新建伏笔」").assertIsDisplayed()
             onNodeWithText("情节").performScrollTo().performClick()
             onNode(hasSetTextAction()).assertTextContains("奇怪的船")
             Unit

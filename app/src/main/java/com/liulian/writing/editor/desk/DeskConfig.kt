@@ -17,7 +17,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -79,7 +78,7 @@ internal fun DeskConfig(initial: DeskLayout, close: () -> Unit, save: (DeskLayou
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    "点栏名切换，长按按钮排序",
+                                    "长按拖动排序",
                                     Modifier.weight(1f),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = c.onSurfaceVariant,
@@ -177,7 +176,7 @@ internal fun DeskConfig(initial: DeskLayout, close: () -> Unit, save: (DeskLayou
                     discard = false
                 },
                 title = { Text(if (reset) "恢复默认布局？" else "放弃本次修改？") },
-                text = { Text(if (reset) "将恢复两栏按钮和短语栏显示设置，不会删除已存短语。保存后生效。" else "原来的工作区布局将保留。") },
+                text = { Text(if (reset) "保存后重置布局，保留短语。" else "未保存的布局将丢失。") },
                 confirmButton = {
                     TextButton(
                         onClick = {
@@ -254,13 +253,6 @@ private fun DeskPreview(
                 color = if (active) c.primary else c.onSurfaceVariant,
             )
             Text("  ${items.size}", style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant)
-            Spacer(Modifier.weight(1f))
-            Text(
-                if (bar == DeskBar.Top) "返回与更多固定" else "首尾固定，中间滑动",
-                Modifier.weight(2f, fill = false),
-                style = MaterialTheme.typography.bodySmall,
-                color = c.onSurfaceVariant,
-            )
         }
         Row(
             Modifier.fillMaxWidth()
@@ -278,7 +270,7 @@ private fun DeskPreview(
                     Modifier.fillMaxWidth().height(DeskKeySize).clickable { pick(null) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Secondary(if (active) "从下方选择功能" else "点此选择${bar.title}")
+                    Secondary(if (active) "选择功能" else "选择${bar.title}")
                 }
             Row(Modifier.weight(1f).horizontalScroll(scroll)) {
                 items.forEachIndexed { index, item ->
@@ -375,8 +367,8 @@ private fun DeskCatalog(
                     }
                 }
             }
-            Text(
-                if (picked == null) "点已勾选的功能可定位按钮" else "点下方功能替换「${picked.description}」，已添加的会互换位置",
+            if (picked != null) Text(
+                "替换「${picked.description}」，已有按钮将互换位置",
                 Modifier.padding(start = 18.dp, end = 12.dp, bottom = 6.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = c.onSurfaceVariant,
@@ -397,7 +389,7 @@ private fun DeskCatalog(
                             val checked = key in items
                             Row(
                                 Modifier.weight(1f)
-                                    .heightIn(min = 74.dp)
+                                    .heightIn(min = 58.dp)
                                     .clip(MaterialTheme.shapes.medium)
                                     .clickable(role = Role.Button) { add(key) }
                                     .semantics { stateDescription = if (checked) "已添加" else "未添加" }
@@ -428,19 +420,12 @@ private fun DeskCatalog(
                                             tint = c.onPrimary,
                                         )
                                 }
-                                Column(Modifier.padding(start = 9.dp)) {
-                                    Text(
-                                        key.description,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    Text(
-                                        if (group == DeskGroup.Marks) "插入 ${key.label}" else key.hint,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = c.onSurfaceVariant,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                                Text(
+                                    key.description,
+                                    Modifier.padding(start = 8.dp),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Medium,
+                                )
                             }
                         }
                         if (rows[index].size < columns) Spacer(Modifier.weight((columns - rows[index].size).toFloat()))

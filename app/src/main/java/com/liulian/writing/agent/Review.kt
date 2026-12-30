@@ -36,7 +36,7 @@ internal fun ReportChecklist(chapter: Chapter, report: String, close: () -> Unit
         ) {
             Column(Modifier.padding(16.dp)) {
                 Text("审稿意见", Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.titleLarge)
-                Caption("《${chapter.title}》 · 勾选意见生成指令，不改原文。")
+                Caption("《${chapter.title}》")
                 LazyColumn(Modifier.weight(1f)) {
                     itemsIndexed(items) { i, advice ->
                         val checked = i in selected
@@ -75,7 +75,7 @@ internal fun ReportChecklist(chapter: Chapter, report: String, close: () -> Unit
                             draft(revisionRequest(selected.sorted().map { items[it] }, guidance))
                         },
                     ) {
-                        Text("按 ${selected.size} 条意见修稿")
+                        Text("生成修稿指令（${selected.size} 条）")
                     }
                 }
             }
@@ -152,8 +152,9 @@ fun Review(book: Book, answer: String?, selection: String, save: (Book) -> Unit,
                         }
                     } else if (prior != null) {
                         ReadProof(prior.body, prior.label)
-                        if (chapter.finalized) Caption("本章已定稿，重新打开修改后才能恢复。")
-                        else if (prior.body == chapter.body && prior.marks == chapter.marks) Caption("与当前正文相同。") else Caption("恢复只替换本章正文和标记，当前稿会自动存入版本历史。")
+                        if (chapter.finalized) Caption("本章已定稿，无法恢复")
+                        else if (prior.body == chapter.body && prior.marks == chapter.marks) Caption("与当前稿相同")
+                        else Caption("将替换本章正文和标记")
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = PaperSpace.actions,
@@ -224,7 +225,6 @@ private fun ColumnScope.RecordBook(
                         Text("保存当前版本")
                     }
                 }
-                if (history.versions.isEmpty()) item { Caption("保存本章正文后，可以在这里对照、恢复旧稿。") }
                 itemsIndexed(history.versions, key = { i, _ -> history.versions.size - i }) { _, v ->
                     FormRule()
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -243,7 +243,7 @@ private fun ColumnScope.RecordBook(
                 }
             } else {
                 item {
-                    if (selection.isBlank()) Caption("当前为整章批注。给某一段加批注，请先在正文中选中文字。")
+                    if (selection.isBlank()) Caption("整章批注")
                     else
                         Text(
                             "“${selection}”",
@@ -277,7 +277,7 @@ private fun ColumnScope.RecordBook(
                     Spacer(Modifier.height(8.dp))
                     if (note.quote.isBlank()) Caption("整章")
                     else {
-                        Caption(if (chapter.body.contains(note.quote)) "原文摘录" else "原文已更改，以下是旧稿摘录")
+                        Caption(if (chapter.body.contains(note.quote)) "原文摘录" else "旧稿摘录")
                         Text("“${note.quote}”", fontFamily = LocalWritingFont.current)
                     }
                     Spacer(Modifier.height(8.dp))
@@ -323,7 +323,7 @@ private fun ColumnScope.ReadProof(text: String, label: String) {
             Caption("$label · ${text.editorCount()} 字")
             Spacer(Modifier.height(12.dp))
         }
-        if (text.isBlank()) item { Text("此版本的正文为空。") }
+        if (text.isBlank()) item { Text("暂无正文") }
         else
             items(paragraphs.size, key = { it }) { i ->
                 Text(paragraphs[i], fontFamily = LocalWritingFont.current, fontSize = 17.sp, lineHeight = 28.sp)
@@ -358,10 +358,10 @@ private fun ColumnScope.CompareDrafts(
         val removed = accepted.keys.count { diff.rows[it].suggestion == null }
         ReadProof(preview, "采用 ${accepted.size} 处，删除 $removed 段")
         when {
-            locked -> Caption("本章已定稿，请先重新打开修改。")
-            preview.isBlank() -> Caption("不能清空整章，请返回保留原文。")
-            preview == body -> Caption("与当前正文相同。")
-            else -> Caption("应用后只替换本章正文，原稿会自动存入版本历史。")
+            locked -> Caption("本章已定稿")
+            preview.isBlank() -> Caption("不能清空整章")
+            preview == body -> Caption("与当前正文相同")
+            else -> Caption("将替换本章正文")
         }
         Row(
             Modifier.fillMaxWidth(),
@@ -378,7 +378,7 @@ private fun ColumnScope.CompareDrafts(
     val visible = remember(diff, onlyChanges) { if (onlyChanges) diff.changes else diff.rows.indices.toList() }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(vertical = 8.dp)) {
         item {
-            Caption(if (diff.changes.isEmpty()) "段落内容相同，沿用当前排版。" else "共 ${diff.changes.size} 处差异。未选的段落保留原稿，删除需逐段勾选。")
+            Caption(if (diff.changes.isEmpty()) "段落内容相同" else "${diff.changes.size} 处差异")
             if (diff.changes.isNotEmpty()) {
                 TextButton(onClick = { onlyChanges = !onlyChanges }) { Text(if (onlyChanges) "查看全文" else "只看差异") }
                 Row {

@@ -331,7 +331,7 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
                     } else {
                         val books = vm.library.books.filter { it.onShelf }
                         readingShelf(s.reader, !busy)
-                        if (books.isEmpty() && s.reader.books.isEmpty()) item { StudyHint("在「在线找书」里加入作品，或打开本地书。") }
+                        if (books.isEmpty() && s.reader.books.isEmpty()) item { StudyHint("书架暂无作品") }
                         if (books.isNotEmpty()) item { StudyCaption("本地作品与笔记") }
                         items(books, key = { it.id }) { b ->
                             StudyRow(
@@ -509,9 +509,9 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
                         StudyFact("用量", "最多 ${p.calls} 次 · 每次输出 ≤ 2400 token")
                     }
                     StudyHint(
-                        if (book?.isRankMaterial == true) "发送榜单数据、简介、标签、章名和技能，不含正文。" else "仅发送有权分享的书名、章名、选文、笔记及技能。"
+                        if (book?.isRankMaterial == true) "发送榜单、简介、标签、章名和技能，不含正文。" else "仅发送有权分享的书名、章名、选文、笔记及技能。"
                     )
-                    StudyHint("服务商按用量计费，取消前的请求也可能收费。")
+                    StudyHint("按用量计费，取消前的请求可能收费。")
                 }
             },
             confirmButton = {
@@ -529,7 +529,7 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
         InkAlert(
             onDismissRequest = { discard = false },
             title = { Text("关闭本次笔记？") },
-            text = { Text("未保存的笔记将被清除。") },
+            text = { Text("未保存的笔记将丢失。") },
             confirmButton = {
                 TextButton({
                     discard = false
