@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) {
+internal fun EnginePage(vm: Notebook, back: () -> Unit, open: (Page) -> Unit) {
     val h = vm.harness
     val c = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -55,7 +55,7 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
             if (h.available) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("v${h.version}")
-                    Text(h.installSize)
+                    Text("Node v$nodeVersion")
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     InkButton(h::start, Modifier.weight(1f), idle && !h.active) { Text("启动") }
@@ -64,7 +64,8 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
                 }
                 EngineToggle("打开应用时启用", h.autoStart, idle, h::setStartup)
             } else if (h.supported) InkButton(h::install, Modifier.fillMaxWidth(), idle) { Text("离线安装 DSH") }
-            ActionLine(InkIcon.Sparkles, "Skill 与 MCP", action = extensions)
+            ActionLine(InkIcon.LayoutGrid, "插件商店") { open(Page.Market) }
+            ActionLine(InkIcon.Sparkles, "Skill 与 MCP") { open(Page.Extensions) }
             EngineLogPanel(h.console.entries, { text ->
                 if (text.length > 200_000) vm.notify("日志较长，请使用分享导出全文")
                 else context.copyPlainText(text, "已复制引擎日志", vm::notify)
@@ -99,7 +100,7 @@ internal fun EnginePage(vm: Notebook, back: () -> Unit, extensions: () -> Unit) 
                             else -> "未安装"
                         })
                     }
-                    Secondary("Ubuntu $ubuntuVersion · Node $nodeVersion")
+                    Secondary(if (h.available) "Ubuntu $ubuntuVersion" else "Ubuntu $ubuntuVersion · Node $nodeVersion")
                     Secondary("Android ${Build.VERSION.RELEASE} · ${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}")
                 }
             }

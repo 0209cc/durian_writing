@@ -293,6 +293,7 @@ fun Settings(vm: Notebook, back: () -> Unit, open: (Page) -> Unit) {
                     ActionLine(InkIcon.FolderOpen, "工作区设置", "${options.access.label} · ${book.title.take(25)}") { panel = "desk" }
                     ActionLine(InkIcon.Globe, "联网搜索", if (ws.search) "已开启 · 搜索前确认" else "未开启") { panel = "search" }
                     ActionLine(InkIcon.LayoutGrid, "内置插件") { panel = "plugins" }
+                    ActionLine(InkIcon.Archive, "插件商店") { open(Page.Market) }
                     ActionLine(InkIcon.Sparkles, "Skill 与 MCP") { open(Page.Extensions) }
                 }
                 group("数据与存储") {

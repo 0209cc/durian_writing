@@ -6,6 +6,7 @@ import { LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 import { bookTools } from './book.mjs'
 import { openAI } from './openai.mjs'
+import { expectedEntries } from './plugins.mjs'
 
 export const name = 'writing'
 export const inject = ['llm', 'tools', 'agents', 'sessions', 'agentLoop', 'webServer', 'connection', 'appExit']
@@ -154,6 +155,15 @@ export function apply(ctx) {
     kind: 'exact', path: '/api/writing/health', auth: 'required',
     handler(req, res) {
       if (req.method !== 'POST') return res.writeHead(405, { Allow: 'POST' }).end()
+      if (expectedEntries.size) {
+        // Cordis ACTIVE = 2 in the bundled DSH. Optional rows can be skipped without failing Web startup.
+        const missing = new Set(expectedEntries)
+        for (const entry of ctx.loader.entries()) if (entry.fiber?.state === 2) missing.delete(entry.options.id)
+        if (missing.size) {
+          console.error('Inactive writing plugins:', [...missing].join(', '))
+          return res.writeHead(503).end()
+        }
+      }
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
       res.end(JSON.stringify({ type: 'ready', value: getDshRuntimeVersion() }))
     },

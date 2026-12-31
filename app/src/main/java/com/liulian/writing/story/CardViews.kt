@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -21,6 +22,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 
 private val CardKind.icon
     get() =
@@ -139,8 +142,18 @@ internal fun CardMenu(vm: Notebook, initialKind: CardKind, close: () -> Unit, bo
             }
         }
     val list = rememberLazyListState()
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val focus = LocalFocusManager.current
+        val view = LocalView.current
+        val night = LocalMist.current.night
+        LaunchedEffect(view, night) {
+            val window = (view.parent as? DialogWindowProvider)?.window ?: return@LaunchedEffect
+            if (android.os.Build.VERSION.SDK_INT < 35) {
+                @Suppress("DEPRECATION")
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+            }
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !night
+        }
         Surface(Modifier.widthIn(max = 680.dp).fillMaxSize(), color = c.background) {
             Column(Modifier.safeDrawingPadding().imePadding()) {
                 PaperHeader(

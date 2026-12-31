@@ -80,7 +80,7 @@ class DeviceAgentTest {
         assertFalse(harness.active)
         check(installed.renameTo(root.resolve("previous")))
         check(installed.mkdir()) // 模拟切换目录后、写入验证标记前进程被系统终止
-        val restored = Harness(app, this)
+        val restored = Harness(app, this, ::fixtureBundle)
         restored.restore()
         waitIdle(restored)
         assertTrue(restored.logs.toString(), restored.problem.isEmpty() && restored.active)
@@ -148,6 +148,34 @@ class DeviceAgentTest {
         waitIdle(restored)
         assertTrue(restored.problem, restored.active)
         assertEquals(2, restored.logs.count { "/api/writing/health 200" in it })
+        val market = restored.plugins
+        val plugin = WritingPlugin("writing-test", "1.0.0", "写作测试", "")
+        market.install(plugin)
+        waitIdle(restored)
+        assertTrue(market.error + restored.logs.takeLast(28), market.installed.singleOrNull()?.enabled == true)
+        suspend fun checkPlugin(enabled: Boolean) {
+            val input = JSONObject(Book().agentInput(Route(model = "test"), "", "测试插件"))
+            restored.turn(input.toString(), {}, mcp = { error("unexpected tool") }) { request ->
+                assertEquals(enabled, "market_test" in request)
+                """{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"""
+            }
+        }
+        checkPlugin(true)
+        market.install(plugin.copy(version = "2.0.0")) // 此版本故意缺失入口，必须回退。
+        waitIdle(restored)
+        assertTrue(market.error.isNotBlank())
+        assertEquals("1.0.0", market.installed.single().version)
+        checkPlugin(true)
+        market.enable(plugin.name, false)
+        waitIdle(restored)
+        checkPlugin(false)
+        market.enable(plugin.name, true)
+        waitIdle(restored)
+        checkPlugin(true)
+        market.remove(plugin.name)
+        waitIdle(restored)
+        assertTrue(market.installed.isEmpty())
+        checkPlugin(false)
         restored.stop()
         waitIdle(restored)
         assertFalse(restored.active)
@@ -159,4 +187,33 @@ class DeviceAgentTest {
         } finally { java.net.ProxySelector.setDefault(original) }
         Unit
     }
+}
+
+// Only replace the network download: install this tarball with the real in-guest npm and Cordis loader.
+private fun fixtureBundle(plugin: WritingPlugin, target: java.io.File): String {
+    java.util.zip.GZIPOutputStream(target.outputStream()).use { out ->
+        fun entry(name: String, body: String) {
+            val data = body.toByteArray()
+            val header = ByteArray(512)
+            fun field(at: Int, value: String) { value.toByteArray().copyInto(header, at) }
+            field(0, "package/$name")
+            field(100, "0000644")
+            field(124, data.size.toString(8).padStart(11, '0'))
+            field(148, "        0")
+            field(257, "ustar")
+            field(148, header.sumOf { it.toInt() }.toString(8).padStart(6, '0') + "\u0000 ")
+            out.write(header); out.write(data); out.write(ByteArray((512 - data.size % 512) % 512))
+        }
+        entry("package.json", """{"name":"writing-test","version":"${plugin.version}","main":"./index.mjs","dsh":{"bundle":{"patch":"./cordis.patch.yml"}}}""")
+        entry("cordis.patch.yml", "- insert:\n    - id: writing-test\n      name: writing-test\n")
+        if (plugin.version == "1.0.0") entry("index.mjs", """
+            export const inject = ['tools']
+            export function apply(ctx) {
+              ctx.tools.register({name:'market_test',description:'Test',parameters:{type:'object',properties:{}},
+                output:{schema:{type:'object'},render:()=>[]},async execute(){return {}}})
+            }
+        """.trimIndent())
+        out.write(ByteArray(1024))
+    }
+    return ""
 }

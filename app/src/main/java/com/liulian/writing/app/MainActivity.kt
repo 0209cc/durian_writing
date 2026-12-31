@@ -100,6 +100,7 @@ enum class Page(val tab: Boolean = false) {
     Settings,
     Models,
     Engine,
+    Market,
     Artwork,
     Cover,
     Workflow,
@@ -254,7 +255,8 @@ private fun Workspace(vm: Notebook) {
                                 tabs.SaveableStateProvider(page.name) {
                                     BookFlow(vm, back, { open(Page.Catalog) }, { open(Page.Models) })
                                 }
-                            Page.Engine -> EnginePage(vm, back) { open(Page.Extensions) }
+                            Page.Engine -> EnginePage(vm, back, open)
+                            Page.Market -> MarketPage(vm, back)
                             Page.Extensions -> ExtensionPage(vm, back)
                             Page.Stats -> WritingStats(vm, back)
                             Page.EditProfile -> EditProfile(vm, back)

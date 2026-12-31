@@ -17,11 +17,23 @@ CLIENT = r'''
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { WebSocket } from 'ws'
 
 const [cli, version] = process.argv.slice(2)
+const slot = '01234567-aaaa-bbbb-cccc-0123456789ab'
+const bundle = `plugins/${slot}/node_modules/writing-test`
+mkdirSync(bundle, {recursive:true})
+writeFileSync(bundle+'/package.json', JSON.stringify({name:'writing-test',version:'1.0.0',main:'./index.mjs',dsh:{bundle:{patch:'./cordis.patch.yml'}}}))
+writeFileSync(bundle+'/cordis.patch.yml', '- insert:\n    - id: writing-test\n      name: writing-test\n')
+writeFileSync(bundle+'/index.mjs', `export const inject = ['tools']
+export function apply(ctx) {
+  ctx.tools.register({name:'market_test',description:'Test',parameters:{type:'object',properties:{}},
+    output:{schema:{type:'object'},render:(_,v)=>[{type:'text',text:v.value}]},
+    async execute(){return {value:'plugin-executed'}}})
+}`)
+process.env.WRITING_PLUGINS = JSON.stringify([{name:'writing-test',version:'1.0.0',slot}])
 const proc = spawn(process.execPath, ['--import', './bridge.mjs', cli, 'web',
   '--host', '127.0.0.1', '--port', '0', '--no-open'])
 const exited = once(proc, 'exit')
@@ -30,7 +42,7 @@ const ready = {type: 'ready', value: version}
 const logs = []
 const boot = Promise.withResolvers()
 const deadline = setTimeout(() => proc.kill(), 45000)
-proc.once('exit', () => boot.reject(Error('Web exited before ready')))
+proc.once('exit', () => boot.reject(Error('Web exited before ready: '+logs.join('\n'))))
 for (const input of [proc.stdout, proc.stderr]) {
   createInterface({input}).on('line', line => {
     if (line.startsWith('dsh web: http://')) boot.resolve(new URL(line.slice('dsh web: '.length)))
@@ -121,6 +133,12 @@ try {
   assert.deepEqual(await probe.json(), ready)
   console.log('Authenticated DSH Web', version, 'HTTP and WS admission passed')
   const start = input => connect(url, headers, input)
+  const market = await start(sample)
+  assert((await market.request()).tools.some(t => t.function.name === 'market_test'))
+  market.send(invoke('market_test'))
+  assert(JSON.stringify(await market.request()).includes('plugin-executed'))
+  await market.finish()
+  console.log('Profile bundle mounted and writing tool executed')
   const parent = await start({...sample, remote: [remote], skills: [skill]})
   const request = await parent.request()
   assert.deepEqual(request.messages.map(m => m.content), ['写作', '上一轮', '测试'])
@@ -136,7 +154,7 @@ try {
   assert.equal(nested.model, 'other')
   assert(!privateText.test(JSON.stringify(nested)))
   assert.deepEqual(nested.tools.map(t => t.function.name).sort(), [
-    'edit_file','list_chapters','list_files','read_chapter','read_file','read_notes','search_book','write_file',
+    'edit_file','list_chapters','list_files','market_test','read_chapter','read_file','read_notes','search_book','write_file',
   ])
   child.send(invoke('read_chapter'))
   await child.read('trace')

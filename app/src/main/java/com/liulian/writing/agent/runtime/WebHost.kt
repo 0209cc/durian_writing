@@ -16,13 +16,14 @@ internal class WebHost(private val linux: LinuxRuntime, private val console: Eng
     lateinit var client: WritingWeb
         private set
 
-    suspend fun start(scope: CoroutineScope, dir: File, exited: (WebHost) -> Unit) {
+    suspend fun start(scope: CoroutineScope, dir: File, plugins: String, exited: (WebHost) -> Unit) {
         val id = UUID.randomUUID().toString()
         val args = listOf(linuxNode, "--import", "./bridge.mjs", linuxDsh, "web", "--host", "127.0.0.1", "--port", "0", "--no-open")
         job = scope.launch(Dispatchers.IO) {
             try {
                 val builder = linux.process(dir, args)
                 builder.environment()["WRITING_TURN"] = id
+                builder.environment()["WRITING_PLUGINS"] = plugins
                 run(console.start(builder))
             } catch (e: Exception) {
                 if (!launch.completeExceptionally(e) && e !is CancellationException) console.failure("DSH Web", e)

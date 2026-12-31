@@ -8,7 +8,8 @@ import java.nio.file.Files
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
-private val profileFiles = listOf("agent.mjs", "bridge.mjs", "openai.mjs", "book.mjs", "cordis.patch.yml", "package.json")
+private val profileFiles = listOf("agent.mjs", "bridge.mjs", "openai.mjs", "book.mjs", "cordis.patch.yml", "package.json", "plugins.mjs")
+private const val release62 = "c62bc6a1ea77a06adac39fb644018aa578b0187799e37e04027704cdb357a920"
 private val turnDirectory = Regex("turn-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
 internal class InstallExit(val code: Int) : IllegalStateException("Guest exit $code")
@@ -26,7 +27,8 @@ internal fun File.isDirectDirectoryIn(parent: File): Boolean =
 
 internal fun engineMB(bytes: Long) = java.lang.String.format(java.util.Locale.ROOT, "%.2f MB", bytes / 1_000_000.0)
 
-internal class Harness(private val app: Application, private val scope: CoroutineScope) {
+internal class Harness(private val app: Application, private val scope: CoroutineScope,
+    pluginDownload: (WritingPlugin, File) -> String = ::downloadArchive) {
     private val prefs = app.getSharedPreferences("harness", 0)
     private val root = File(app.noBackupFilesDir, "harness")
     private val installed = File(root, "current")
@@ -34,6 +36,8 @@ internal class Harness(private val app: Application, private val scope: Coroutin
     private val staging = File(root, "staging")
     private val abi = android.os.Build.SUPPORTED_64_BIT_ABIS.firstOrNull { it == "arm64-v8a" || it == "x86_64" }
     private val linux = LinuxRuntime(File(app.applicationInfo.nativeLibraryDir ?: ""), abi)
+    val plugins = PluginStore(app, scope, this, linux, installed, pluginDownload)
+    private var turns = 0
     val supported = linux.supported
     private val build = "$abi-${BuildConfig.RUNTIME_ID}"
     var version by mutableStateOf("")
@@ -97,8 +101,24 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                 check(previous.renameTo(installed))
             }
             val marker = installed.resolve("installed")
+            // 1.0.2 的 Ubuntu、Node、DSH 层未变。标记最后写入，中断后逐文件重试。
+            if (marker.isFile && marker.readText() == "$abi-$release62") {
+                val fs = installed.resolve("rootfs")
+                val home = fs.resolve("root")
+                check(installed.isDirectDirectoryIn(root) && fs.isDirectDirectoryIn(installed) && home.isDirectDirectoryIn(fs))
+                for (name in profileFiles) {
+                    val tmp = File.createTempFile("bridge-", ".tmp", home)
+                    app.assets.open("bridge/$name").use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                    Files.move(tmp.toPath(), home.resolve(name).toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                }
+                packageVersion(installed)
+                val tmp = File.createTempFile("build-", ".tmp", installed)
+                tmp.writeText(build)
+                Files.move(tmp.toPath(), marker.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            }
             if (!marker.isFile || marker.readText() != build) return@runCatching false
             version = packageVersion(installed)
+            plugins.restore()
             installSize = engineMB(installed.resolve("bytes").readText().toLong().also { require(it > 0) })
             val home = installed.resolve("rootfs/root")
             home.listFiles()?.filter { turnDirectory.matches(it.name) }?.forEach { it.removeEngineTree(home) }
@@ -126,10 +146,39 @@ internal class Harness(private val app: Application, private val scope: Coroutin
         scope.launch { try { closeHost() } finally { progress = "" } }
     }
 
-    private suspend fun openHost() {
+    @Synchronized internal fun beginPluginChange(): Boolean {
+        if (!available || progress.isNotEmpty() || turns > 0) return false
+        progress = "更新插件"
+        return true
+    }
+
+    internal fun endPluginChange() { progress = "" }
+
+    internal suspend fun applyPlugins(spec: String, commit: () -> Unit) {
+        val wasActive = active
+        val old = plugins.activeSpec()
+        if (old == spec) return withContext(Dispatchers.IO) { commit() }
+        closeHost()
+        try {
+            openHost(spec)
+            if (!wasActive) closeHost()
+            withContext(Dispatchers.IO) { commit() }
+            problem = ""
+        } catch (e: Exception) {
+            closeHost()
+            currentCoroutineContext().ensureActive()
+            if (wasActive) runCatching { openHost(old) }.onFailure {
+                problem = "恢复引擎失败"
+                console.failure(problem, it)
+            }
+            throw e
+        }
+    }
+
+    private suspend fun openHost(spec: String = plugins.activeSpec()) {
         progress = "启动 DSH Web"
         val server = WebHost(linux, console)
-        server.start(scope, installed) { ended ->
+        server.start(scope, installed, spec) { ended ->
             scope.launch {
                 if (host === ended) {
                     host = null
@@ -264,14 +313,20 @@ internal class Harness(private val app: Application, private val scope: Coroutin
         input: String, trace: (String) -> Unit, publish: (ChatFile) -> Unit = {},
         mcp: suspend (String) -> String, send: suspend (String) -> String,
     ): String = withContext(Dispatchers.IO) {
-        val server = host
-        check(server != null && available && progress.isEmpty() && server.running) { "请先启动本机引擎" }
+        val server = synchronized(this@Harness) {
+            val live = host
+            check(live != null && available && progress.isEmpty() && live.running) { "请先启动本机引擎" }
+            turns++
+            live
+        }
         try {
             server.client.turn(input, trace, publish, mcp, send, ::terminal)
         } catch (e: Exception) {
             if (e !is CancellationException || e is TimeoutCancellationException)
                 console.failure("DSH Web", e, privateInput = true)
             throw e
+        } finally {
+            synchronized(this@Harness) { turns-- }
         }
     }
 }
